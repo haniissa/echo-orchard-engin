@@ -46,6 +46,24 @@ impl VulkanContext {
                 .expect("Failed to create Vulkan Instance")
         };
 
+        let physical_device = Self::pick_physical_device(&instance);
+
+        //we need a Graphics Queue to draw our pixels
+        let queue_priorities = [1.0f32];
+        let queue_create_info = vk::DeviceQueueCreateInfo::builder()
+            .queue_family_index(0) // We'll refine this later with proper family searching
+            .queue_priorities(&queue_priorities)
+            .build();
+
+        let device_create_info = vk::DeviceCreateInfo::builder()
+            .queue_create_infos(std::slice::from_ref(&queue_create_info));
+
+        let device = unsafe {
+            instance
+                .create_device(physical_device, &device_create_info, None)
+                .expect("failed to create Logical Device")
+        };
+
         //3. Create the Surface (The Bridge)
         //SDL3 handles the platform-specific (Window11) surface creation
 
@@ -62,5 +80,20 @@ impl VulkanContext {
             instance,
             surface,
         }
+    }
+    fn pick_physical_device(instance: &ash::Instance) -> vk::PhysicalDevice {
+        let devices = unsafe { instance.enumerate_physical_devices().unwrap() };
+
+        //For a portfolio, we find the first device that supports Vulkan
+        // Senior tip: In a real engine, you'd score them based on features
+        devices
+            .into_iter()
+            .find(|device| {
+                let props = unsafe { instance.get_physical_device_properties(*device) };
+                //We prefer Discrete GPUs for performance
+                props.device_type == vk::PhysicalDeviceType::DISCRETE_GPU
+                    || props.device_type == vk::PhysicalDeviceType::INTEGRATED_GPU
+            })
+            .expect("No suitable GPU found!")
     }
 }

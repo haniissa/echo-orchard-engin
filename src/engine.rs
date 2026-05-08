@@ -25,7 +25,7 @@ impl Engine {
     }
     pub fn run(&mut self) {
         let mut event_pump = self.sdl_context.event_pump().unwrap();
-        let mut running = true;
+        let mut running: bool = true;
 
         println!("[SYSTEM]: Simulation Link Established.");
 
