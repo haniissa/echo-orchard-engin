@@ -84,8 +84,6 @@ impl VulkanContext {
     fn pick_physical_device(instance: &ash::Instance) -> vk::PhysicalDevice {
         let devices = unsafe { instance.enumerate_physical_devices().unwrap() };
 
-        //For a portfolio, we find the first device that supports Vulkan
-        // Senior tip: In a real engine, you'd score them based on features
         devices
             .into_iter()
             .find(|device| {
