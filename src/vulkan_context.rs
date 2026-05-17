@@ -6,8 +6,6 @@ use ash::{
 use sdl3::{surface, video::VkInstance};
 use std::ffi::{CStr, CString};
 
-use self::surface;
-
 pub struct VulkanContext {
     pub entry: Entry,
     pub instance: Instance,
