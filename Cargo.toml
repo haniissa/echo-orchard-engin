@@ -14,3 +14,4 @@ nalgebra = "0.32"
 # For logging - vital for debugging Vulkan
 log = "0.4"
 env_logger = "0.10"
+image = "0.25.10"
