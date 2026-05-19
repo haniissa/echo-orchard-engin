@@ -4,16 +4,16 @@ use ash::{
     vk::{self, Handle},
 };
 use sdl3::{surface, video::VkInstance};
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 
 pub struct VulkanContext {
     pub entry: Entry,
     pub instance: Instance,
-    pub device: ash::Device, // Add this
+    pub device: ash::Device,
     pub physical_device: vk::PhysicalDevice,
     pub surface: vk::SurfaceKHR,
-    pub swapchain_loader: ash::extensions::khr::Swapchain, //The `Functions` for swapchain
-    pub swapchain_images: Vec<vk::Image>,                  // The Glasses
+    pub swapchain_loader: Swapchain, //The `Functions` for swapchain
+    pub swapchain_images: Vec<vk::Image>, // The Glasses
     pub swapchain_image_views: Vec<vk::ImageView>,
     pub swapchain_format: vk::Format,
     pub swapchain_extent: vk::Extent2D,
@@ -43,44 +43,31 @@ impl VulkanContext {
         let extension_ptr: Vec<*const i8> =
             extension_cstrings.iter().map(|cs| cs.as_ptr()).collect();
 
-        let create_info = vk::InstanceCreateInfo::builder()
+        let instance_create_info = vk::InstanceCreateInfo::builder()
             .application_info(&app_info)
-            .enabled_extension_names(&extension_ptr)
-            .build();
+            .enabled_extension_names(&extension_ptr);
 
         let instance = unsafe {
             entry
-                .create_instance(&create_info, None)
+                .create_instance(&instance_create_info, None)
                 .expect("Failed to create Vulkan Instance")
         };
 
-        let extent = vk::Extent2D {
-            width: 1280,
-            height: 720,
-        }; //Match your window
+        let surface_handle = unsafe {
+            window
+                .vulkan_create_surface(instance.handle().as_raw() as VkInstance)
+                .expect("Failed to create Surface")
+        };
 
-        let create_info = vk::SwapchainCreateInfoKHR::builder()
-            .surface(surface)
-            .min_image_count(2) // Double buffering
-            .image_format(vk::Format::B8G8R8A8_UNORM)
-            .image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
-            .image_extent(extent)
-            .image_array_layers(1)
-            .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
-            .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-            .pre_transform(vk::SurfaceTransformFlagsKHR::IDENTITY)
-            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
-            .present_mode(vk::PresentModeKHR::FIFO) // V-Sync
-            .clipped(true);
+        let surface = vk::SurfaceKHR::from_raw(surface_handle as u64);
 
         let physical_device = Self::pick_physical_device(&instance);
 
         //we need a Graphics Queue to draw our pixels
-        let queue_priorities = [1.0f32];
+        let queue_priorities = [1.0_f32];
         let queue_create_info = vk::DeviceQueueCreateInfo::builder()
             .queue_family_index(0) // We'll refine this later with proper family searching
-            .queue_priorities(&queue_priorities)
-            .build();
+            .queue_priorities(&queue_priorities);
 
         let device_create_info = vk::DeviceCreateInfo::builder()
             .queue_create_infos(std::slice::from_ref(&queue_create_info));
@@ -93,26 +80,43 @@ impl VulkanContext {
 
         let swapchain_loader = Swapchain::new(&instance, &device);
 
+        // Build the swap-chain
+        let swapchain_extent = vk::Extent2D {
+            width: 1280,
+            height: 720,
+        }; //Match your window
+
+        let create_info = vk::SwapchainCreateInfoKHR::builder()
+            .surface(surface)
+            .min_image_count(2) // Double buffering
+            .image_format(vk::Format::B8G8R8A8_UNORM)
+            .image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
+            .image_extent(swapchain_extent)
+            .image_array_layers(1)
+            .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+            .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
+            .pre_transform(vk::SurfaceTransformFlagsKHR::IDENTITY)
+            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .present_mode(vk::PresentModeKHR::FIFO) // V-Sync
+            .clipped(true);
+
         let swapchain = unsafe {
             swapchain_loader
                 .create_swapchain(&create_info, None)
-                .unwrap()
+                .expect("Failed to create swapchain")
         };
 
-        let swapchain_image = unsafe { swapchain_loader.get_swapchain_images(swapchain).unwrap() };
+        let swapchain_images = unsafe {
+            swapchain_loader
+                .get_swapchain_images(swapchain)
+                .expect("Failed to get swapchain images")
+        };
 
         //3. Create the Surface (The Bridge)
         //SDL3 handles the platform-specific (Window11) surface creation
 
-        let surface_handle = unsafe {
-            window
-                .vulkan_create_surface(instance.handle().as_raw() as VkInstance)
-                .expect("Failed to create Surface")
-        };
-
-        let surface = vk::SurfaceKHR::from_raw(surface_handle as u64);
-
-        let swapchain_image_views: Vec<vk::ImageView> = swapchain_image
+        // Create image views for each swap-chain image
+        let swapchain_image_views: Vec<vk::ImageView> = swapchain_images
             .iter()
             .map(|&image| {
                 let create_view_info = vk::ImageViewCreateInfo::builder()
@@ -139,16 +143,17 @@ impl VulkanContext {
         Self {
             entry,
             instance,
-            surface,
             device,
             physical_device,
+            surface,
             swapchain_loader,
-            swapchain_images: todo!(),
+            swapchain_images,
             swapchain_image_views,
-            swapchain_format: todo!(),
-            swapchain_extent: todo!(),
+            swapchain_format: vk::Format::B8G8R8A8_UNORM,
+            swapchain_extent,
         }
     }
+    //Helper: pick a physical device that supports the given surface
     fn pick_physical_device(instance: &ash::Instance) -> vk::PhysicalDevice {
         let devices = unsafe { instance.enumerate_physical_devices().unwrap() };
 
@@ -162,7 +167,7 @@ impl VulkanContext {
             })
             .expect("No suitable GPU found!")
     }
-
+    //Helper: create a shader module from SPIR-V bytes
     fn create_shader_module(device: &ash::Device, bytes: &[u8]) -> vk::ShaderModule {
         //Vulkan expects 4-byte (u32) alignment for SPIR-V
         let shader_code = ash::util::read_spv(&mut std::io::Cursor::new(bytes))
