@@ -1,3 +1,7 @@
+// use crate::render_pass::{self, create_render_pass};
+use crate::vulkan_context::{self, VulkanContext};
+
+use ash::vk;
 use sdl3::Sdl;
 use sdl3::pixels::Color;
 use sdl3::video::Window;
@@ -5,6 +9,7 @@ use sdl3::video::Window;
 pub struct Engine {
     pub sdl_context: Sdl,
     pub window: Window,
+    pub vk_context: VulkanContext,
 }
 
 impl Engine {
@@ -18,9 +23,12 @@ impl Engine {
             .build()
             .expect("Failed to create window");
 
+        let vk_context = VulkanContext::new(&window);
+
         Self {
             sdl_context,
             window,
+            vk_context,
         }
     }
     pub fn run(&mut self) {
@@ -37,6 +45,20 @@ impl Engine {
                 }
             }
             // Game logic and vulkan Draw calls will go here
+            let clear_values = [vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: [0.1, 0.1, 0.1, 1.0],
+                }, //dark gray
+            }];
+
+            let render_pass_begin_info = vk::RenderPassBeginInfo::builder()
+                .render_pass(self.vk_context.render_pass)
+                .framebuffer(self.vk_context.framebuffers[0]) // Get first framebuffer
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: self.vk_context.swapchain_extent, // from your vulkanContext
+                })
+                .clear_values(&clear_values);
         }
         println!("[SYSTEM]: Simulation Terminated.");
     }

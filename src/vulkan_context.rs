@@ -1,7 +1,7 @@
 use ash::{
     Entry, Instance,
     extensions::khr::Swapchain,
-    vk::{self, Handle},
+    vk::{self, Framebuffer, Handle},
 };
 use sdl3::{surface, video::VkInstance};
 use std::ffi::CString;
@@ -17,6 +17,10 @@ pub struct VulkanContext {
     pub swapchain_image_views: Vec<vk::ImageView>,
     pub swapchain_format: vk::Format,
     pub swapchain_extent: vk::Extent2D,
+    pub swapchain: vk::SwapchainKHR,
+    pub command_buffer: vk::CommandBuffer,
+    pub framebuffers: Vec<vk::Framebuffer>,
+    pub render_pass: vk::RenderPass,
 }
 
 impl VulkanContext {
@@ -43,13 +47,18 @@ impl VulkanContext {
         let extension_ptr: Vec<*const i8> =
             extension_cstrings.iter().map(|cs| cs.as_ptr()).collect();
 
-        let instance_create_info = vk::InstanceCreateInfo::builder()
+        let layer_names = [std::ffi::CString::new("VK_LAYER_KHRONOS_validation").unwrap()];
+        let layer_names_ptrs: Vec<*const i8> =
+            layer_names.iter().map(|name| name.as_ptr()).collect();
+
+        let create_info = vk::InstanceCreateInfo::builder()
             .application_info(&app_info)
+            .enabled_layer_names(&layer_names_ptrs) // this is the key
             .enabled_extension_names(&extension_ptr);
 
         let instance = unsafe {
             entry
-                .create_instance(&instance_create_info, None)
+                .create_instance(&create_info, None)
                 .expect("Failed to create Vulkan Instance")
         };
 
@@ -86,10 +95,12 @@ impl VulkanContext {
             height: 720,
         }; //Match your window
 
+        let swapchain_format = vk::Format::B8G8R8A8_UNORM;
+
         let create_info = vk::SwapchainCreateInfoKHR::builder()
             .surface(surface)
             .min_image_count(2) // Double buffering
-            .image_format(vk::Format::B8G8R8A8_UNORM)
+            .image_format(swapchain_format)
             .image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
             .image_extent(swapchain_extent)
             .image_array_layers(1)
@@ -140,6 +151,48 @@ impl VulkanContext {
             })
             .collect();
 
+        //Create Render Pass
+        let render_pass = crate::render_pass::create_render_pass(&device, swapchain_format);
+
+        //we need to know which queue family supports graphics
+        let queue_family_index = 0; // we assume 0 for now
+
+        let pool_info = vk::CommandPoolCreateInfo::builder()
+            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER) // allows us to reuse the buffer
+            .queue_family_index(queue_family_index);
+
+        let command_pool = unsafe {
+            device
+                .create_command_pool(&pool_info, None)
+                .expect("Failed to create Command Pool")
+        };
+
+        let alloc_info = vk::CommandBufferAllocateInfo::builder()
+            .command_pool(command_pool)
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_buffer_count(1);
+
+        let command_buffer = unsafe { device.allocate_command_buffers(&alloc_info).unwrap()[0] };
+
+        let framebuffers: Vec<vk::Framebuffer> = swapchain_image_views
+            .iter()
+            .map(|&image_view| {
+                let attachments = [image_view];
+
+                let framebuffer_info = vk::FramebufferCreateInfo::builder()
+                    .render_pass(render_pass) // Links the bluprint to this canvas
+                    .attachments(&attachments) // Attaches the actual swapchain image
+                    .width(swapchain_extent.width) // must match swapchain width
+                    .height(swapchain_extent.height) // Must match swapchain height
+                    .layers(1);
+                unsafe {
+                    device
+                        .create_framebuffer(&framebuffer_info, None)
+                        .expect("Failed to Framebuffer")
+                }
+            })
+            .collect();
+
         Self {
             entry,
             instance,
@@ -149,12 +202,16 @@ impl VulkanContext {
             swapchain_loader,
             swapchain_images,
             swapchain_image_views,
-            swapchain_format: vk::Format::B8G8R8A8_UNORM,
+            swapchain_format,
             swapchain_extent,
+            swapchain,
+            command_buffer,
+            framebuffers,
+            render_pass,
         }
     }
     //Helper: pick a physical device that supports the given surface
-    fn pick_physical_device(instance: &ash::Instance) -> vk::PhysicalDevice {
+    pub fn pick_physical_device(instance: &ash::Instance) -> vk::PhysicalDevice {
         let devices = unsafe { instance.enumerate_physical_devices().unwrap() };
 
         devices
@@ -168,7 +225,7 @@ impl VulkanContext {
             .expect("No suitable GPU found!")
     }
     //Helper: create a shader module from SPIR-V bytes
-    fn create_shader_module(device: &ash::Device, bytes: &[u8]) -> vk::ShaderModule {
+    pub fn create_shader_module(device: &ash::Device, bytes: &[u8]) -> vk::ShaderModule {
         //Vulkan expects 4-byte (u32) alignment for SPIR-V
         let shader_code = ash::util::read_spv(&mut std::io::Cursor::new(bytes))
             .expect("Failed to read SPIR-V code");
@@ -179,6 +236,26 @@ impl VulkanContext {
             device
                 .create_shader_module(&create_info, None)
                 .expect("Failed to create shader module")
+        }
+    }
+}
+
+impl Drop for VulkanContext {
+    fn drop(&mut self) {
+        unsafe {
+            for &framebuffer in &self.framebuffers {
+                self.device.destroy_framebuffer(framebuffer, None);
+            }
+            self.device.destroy_render_pass(self.render_pass, None); //   Destroy pass AFTER framebuffer
+            //Clearn up swapchain images
+            for view in &self.swapchain_image_views {
+                self.device.destroy_image_view(*view, None);
+            }
+
+            self.swapchain_loader
+                .destroy_swapchain(self.swapchain, None);
+            self.device.destroy_device(None);
+            self.instance.destroy_instance(None);
         }
     }
 }

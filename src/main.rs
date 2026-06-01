@@ -1,6 +1,12 @@
+// mod mode;
+// use mode::{Engine, VulkanContext};
 mod engine;
+mod pipeline;
+mod render_pass;
+mod vertex;
 mod vulkan_context;
 
+use ash::{Device, vk};
 use engine::Engine;
 use vulkan_context::VulkanContext;
 
