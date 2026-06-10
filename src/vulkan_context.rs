@@ -13,6 +13,7 @@ pub struct VulkanContext {
     pub physical_device: vk::PhysicalDevice,
     pub surface: vk::SurfaceKHR,
     pub swapchain_loader: Swapchain, //The `Functions` for swapchain
+    pub surface_loader: ash::extensions::khr::Surface,
     pub swapchain_images: Vec<vk::Image>, // The Glasses
     pub swapchain_image_views: Vec<vk::ImageView>,
     pub swapchain_format: vk::Format,
@@ -21,6 +22,11 @@ pub struct VulkanContext {
     pub command_buffer: vk::CommandBuffer,
     pub framebuffers: Vec<vk::Framebuffer>,
     pub render_pass: vk::RenderPass,
+    pub image_available_semaphore: vk::Semaphore,
+    pub render_finished_semaphore: vk::Semaphore,
+    pub in_flight_fence: vk::Fence,
+    pub graphics_queue: vk::Queue,
+    pub command_pool: vk::CommandPool,
 }
 
 impl VulkanContext {
@@ -62,13 +68,27 @@ impl VulkanContext {
                 .expect("Failed to create Vulkan Instance")
         };
 
+        let surface_loader = ash::extensions::khr::Surface::new(&entry, &instance);
+
+        // let surface_handle = unsafe {
+        //     window
+        //         .vulkan_create_surface(instance.handle().as_raw() as VkInstance)
+        //         .expect("Failed to create Surface")
+        // };
+
+        // let surface = vk::SurfaceKHR::from_raw(surface_handle as u64);
+
+        let raw_instance_ptr = instance.handle().as_raw();
+
         let surface_handle = unsafe {
             window
-                .vulkan_create_surface(instance.handle().as_raw() as VkInstance)
+                .vulkan_create_surface(raw_instance_ptr as VkInstance)
                 .expect("Failed to create Surface")
         };
 
-        let surface = vk::SurfaceKHR::from_raw(surface_handle as u64);
+        //Extract the raw bits from SDL3's surface wrapper so ash can ingest it
+        let raw_surface_bits = surface_handle as u64;
+        let surface = vk::SurfaceKHR::from_raw(raw_surface_bits);
 
         let physical_device = Self::pick_physical_device(&instance);
 
@@ -78,8 +98,12 @@ impl VulkanContext {
             .queue_family_index(0) // We'll refine this later with proper family searching
             .queue_priorities(&queue_priorities);
 
+        //1. Define the required device extension name string
+        let device_extensions = [ash::extensions::khr::Swapchain::name().as_ptr()];
+
         let device_create_info = vk::DeviceCreateInfo::builder()
-            .queue_create_infos(std::slice::from_ref(&queue_create_info));
+            .queue_create_infos(std::slice::from_ref(&queue_create_info))
+            .enabled_extension_names(&device_extensions);
 
         let device = unsafe {
             instance
@@ -87,12 +111,23 @@ impl VulkanContext {
                 .expect("failed to create Logical Device")
         };
 
+        //Get the handle to the Graphics Queue
+        let graphics_queue = unsafe {
+            device.get_device_queue(0, 0) // queue_family_index: 0, queue_index:0
+        };
+
         let swapchain_loader = Swapchain::new(&instance, &device);
+
+        let capabilities = unsafe {
+            surface_loader
+                .get_physical_device_surface_capabilities(physical_device, surface)
+                .expect("Failed to get surface  capabilities")
+        };
 
         // Build the swap-chain
         let swapchain_extent = vk::Extent2D {
-            width: 1280,
-            height: 720,
+            width: capabilities.current_extent.width,
+            height: capabilities.current_extent.height,
         }; //Match your window
 
         let swapchain_format = vk::Format::B8G8R8A8_UNORM;
@@ -193,6 +228,15 @@ impl VulkanContext {
             })
             .collect();
 
+        let semaphore_info = vk::SemaphoreCreateInfo::default();
+        let fence_info = vk::FenceCreateInfo::builder().flags(vk::FenceCreateFlags::SIGNALED); // Start signaled so our first frame doesn't freeze waiting for nothing
+
+        let image_available_semaphore =
+            unsafe { device.create_semaphore(&semaphore_info, None).unwrap() };
+        let render_finished_semaphore =
+            unsafe { device.create_semaphore(&semaphore_info, None).unwrap() };
+        let in_flight_fence = unsafe { device.create_fence(&fence_info, None).unwrap() };
+
         Self {
             entry,
             instance,
@@ -208,6 +252,12 @@ impl VulkanContext {
             command_buffer,
             framebuffers,
             render_pass,
+            image_available_semaphore,
+            render_finished_semaphore,
+            in_flight_fence,
+            graphics_queue,
+            command_pool,
+            surface_loader,
         }
     }
     //Helper: pick a physical device that supports the given surface
@@ -238,23 +288,141 @@ impl VulkanContext {
                 .expect("Failed to create shader module")
         }
     }
+
+    pub fn draw_frame(&mut self, active_pipeline:: vk::Pipeline) {
+        unsafe {
+            // 1. Wait until the GPU is done with this command buffer from the last frame
+            self.device
+                .wait_for_fences(&[self.in_flight_fence], true, u64::MAX)
+                .unwrap();
+            self.device.reset_fences(&[self.in_flight_fence]).unwrap();
+
+            //2. Acquire an image from the swapchain
+            // this returns the index of the Framebuffer we are allowed to use
+            let (image_index, _) = self
+                .swapchain_loader
+                .acquire_next_image(
+                    self.swapchain,
+                    u64::MAX,
+                    self.image_available_semaphore,
+                    vk::Fence::null(),
+                )
+                .unwrap();
+
+            //3. Reset our command buffer so we can record fresh layout layout commands
+            self.device
+                .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())
+                .unwrap();
+
+            //4. Begin Recording
+            let begin_info = vk::CommandBufferBeginInfo::builder()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.command_buffer, &begin_info)
+                .unwrap();
+
+            //5. Setup Clear Color (Dark Glitch Gray)
+            let clear_values = [vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: [0.12, 0.12, 0.14, 1.0],
+                },
+            }];
+
+            //6. Begin RenderPass
+            let render_pass_info = vk::RenderPassBeginInfo::builder()
+                .render_pass(self.render_pass)
+                .framebuffer(self.framebuffers[image_index as usize]) // Pick the correct canvas image
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: self.swapchain_extent,
+                })
+                .clear_values(&clear_values);
+
+            self.device.cmd_begin_render_pass(
+                self.command_buffer,
+                &render_pass_info,
+                vk::SubpassContents::INLINE,
+            );
+            // [FUTURE HOME OF YOUR DRAW_TILE CALLS]
+            self.device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, active_pipeline);
+
+            // 7. end RenderPass & Stop Recording
+            self.device.cmd_end_render_pass(self.command_buffer);
+            self.device.end_command_buffer(self.command_buffer).unwrap();
+
+            //8. submit the commands to the Graphics Queue
+            let wait_semaphores = [self.image_available_semaphore];
+            let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
+            let signal_semaphores = [self.render_finished_semaphore];
+            let command_buffers = [self.command_buffer];
+
+            let submit_info = vk::SubmitInfo::builder()
+                .wait_semaphores(&wait_semaphores)
+                .wait_dst_stage_mask(&wait_stages)
+                .command_buffers(&command_buffers)
+                .signal_semaphores(&signal_semaphores);
+
+            self.device
+                .queue_submit(
+                    self.graphics_queue,
+                    &[submit_info.build()],
+                    self.in_flight_fence,
+                )
+                .unwrap();
+
+            //9. Present the finished image back onto your Window screen!
+            let swapchains = [self.swapchain];
+            let image_indices = [image_index];
+            let present_info = vk::PresentInfoKHR::builder()
+                .wait_semaphores(&signal_semaphores)
+                .swapchains(&swapchains)
+                .image_indices(&image_indices);
+
+            self.swapchain_loader
+                .queue_present(self.graphics_queue, &present_info)
+                .unwrap();
+        }
+    }
 }
 
 impl Drop for VulkanContext {
     fn drop(&mut self) {
         unsafe {
+            //1. Destroy framebuffers
             for &framebuffer in &self.framebuffers {
                 self.device.destroy_framebuffer(framebuffer, None);
             }
             self.device.destroy_render_pass(self.render_pass, None); //   Destroy pass AFTER framebuffer
+
             //Clearn up swapchain images
+            // 3. Destroy image views
             for view in &self.swapchain_image_views {
                 self.device.destroy_image_view(*view, None);
             }
 
+            //4. Destroy synchronization primitives (DEFORE device destruction)
+            self.device
+                .destroy_semaphore(self.image_available_semaphore, None);
+
+            self.device
+                .destroy_semaphore(self.render_finished_semaphore, None);
+
+            self.device.destroy_fence(self.in_flight_fence, None);
+
+            self.device.destroy_command_pool(self.command_pool, None);
+
+            //5. Destroy device (this also frees command buffers/pools)
             self.swapchain_loader
                 .destroy_swapchain(self.swapchain, None);
+
+            //6. Destroy device (this also frees command buffers/pools)
             self.device.destroy_device(None);
+
+            //7. Destroy surface
+            // self.instance.destroy_surface(self.surface, None);
+            self.surface_loader.destroy_surface(self.surface, None);
+
+            //8. Destroy instance
             self.instance.destroy_instance(None);
         }
     }

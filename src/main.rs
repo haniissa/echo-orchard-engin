@@ -17,7 +17,7 @@ fn main() {
 
     //2. Start Graphics (Vulkan)
     println!("[SYSTEM]: Loading Vulkan Context...");
-    let _vk_context = VulkanContext::new(&engine.window);
+    // let _vk_context = VulkanContext::new(&engine.window);
 
     //This is the hearbeat of your game
     engine.run();

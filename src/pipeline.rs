@@ -1,4 +1,6 @@
+use crate::vertex::Vertex;
 use crate::vulkan_context::VulkanContext;
+
 use ash::{Device, vk};
 use std::ffi::CStr;
 
@@ -35,6 +37,14 @@ impl PipelineManager {
                 .build(),
         ];
 
+        let binding_descriptions = [Vertex::get_binding_description()];
+        let attribute_descriptions = Vertex::get_attribute_description();
+
+        let vertex_input_info = vk::PipelineVertexInputStateCreateInfo::builder()
+            .vertex_binding_descriptions(&binding_descriptions)
+            .vertex_attribute_descriptions(&attribute_descriptions)
+            .build();
+
         //3. Pipeline Layout (How data enters the pipeline)
         let pipeline_layout_info = vk::PipelineLayoutCreateInfo::default();
         let layout = unsafe {
@@ -47,11 +57,12 @@ impl PipelineManager {
         let pipeline_info = vk::GraphicsPipelineCreateInfo::builder()
             .stages(&shader_stages)
             //... here you would assInputAssembly, Viewport, Rasterizer, etc.
+            .vertex_input_state(&vertex_input_info)
             .layout(layout)
             .render_pass(render_pass)
             .subpass(0);
 
-        //Create the pipline and extract it
+        //Create the pipeline and extract it
         let pipeline = unsafe {
             device
                 .create_graphics_pipelines(

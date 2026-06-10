@@ -8,7 +8,8 @@ edition = "2024"
 ash = "0.37"
 # SDL3 bindings (using the latest community wrappers)
 # sdl3 = { git = "https://github.com/madsmtm/sdl3-rs", features = ["video", "render"] }
-sdl3 = { version="0.18.0"}
+# sdl3 = { version="0.18.0", features = ["ash"]}
+sdl3 ="0.18.0"
 # Useful for game math (Vectors, Matrices)
 nalgebra = "0.32"
 # For logging - vital for debugging Vulkan

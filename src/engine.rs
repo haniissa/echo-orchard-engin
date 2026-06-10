@@ -1,3 +1,4 @@
+use crate::pipeline::{self, PipelineManager};
 // use crate::render_pass::{self, create_render_pass};
 use crate::vulkan_context::{self, VulkanContext};
 
@@ -10,6 +11,7 @@ pub struct Engine {
     pub sdl_context: Sdl,
     pub window: Window,
     pub vk_context: VulkanContext,
+    pub pipeline_manager: PipelineManager,
 }
 
 impl Engine {
@@ -25,10 +27,14 @@ impl Engine {
 
         let vk_context = VulkanContext::new(&window);
 
+        let pipeline_manager =
+            PipelineManager::create_pipeline(&vk_context.device, vk_context.render_pass);
+
         Self {
             sdl_context,
             window,
             vk_context,
+            pipeline_manager,
         }
     }
     pub fn run(&mut self) {
@@ -44,6 +50,15 @@ impl Engine {
                     _ => {}
                 }
             }
+            //Tell Vulkan to kick off the next frame execution
+            let pipeline = self.pipeline_manager.pipeline;
+            self.vk_context.draw_frame(pipeline);
+
+            //Don't let the engine close while the GPU is working
+            unsafe {
+                self.vk_context.device.device_wait_idle().unwrap();
+            }
+
             // Game logic and vulkan Draw calls will go here
             let clear_values = [vk::ClearValue {
                 color: vk::ClearColorValue {
