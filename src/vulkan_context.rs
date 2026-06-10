@@ -289,7 +289,7 @@ impl VulkanContext {
         }
     }
 
-    pub fn draw_frame(&mut self, active_pipeline:: vk::Pipeline) {
+    pub fn draw_frame(&mut self, active_pipeline: vk::Pipeline) {
         unsafe {
             // 1. Wait until the GPU is done with this command buffer from the last frame
             self.device
@@ -344,7 +344,11 @@ impl VulkanContext {
                 vk::SubpassContents::INLINE,
             );
             // [FUTURE HOME OF YOUR DRAW_TILE CALLS]
-            self.device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, active_pipeline);
+            self.device.cmd_bind_pipeline(
+                self.command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                active_pipeline,
+            );
 
             // 7. end RenderPass & Stop Recording
             self.device.cmd_end_render_pass(self.command_buffer);
