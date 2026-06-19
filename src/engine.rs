@@ -10,8 +10,8 @@ use sdl3::video::Window;
 pub struct Engine {
     pub sdl_context: Sdl,
     pub window: Window,
-    pub vk_context: VulkanContext,
     pub pipeline_manager: PipelineManager,
+    pub vk_context: VulkanContext,
 }
 
 impl Engine {
@@ -33,8 +33,8 @@ impl Engine {
         Self {
             sdl_context,
             window,
-            vk_context,
             pipeline_manager,
+            vk_context,
         }
     }
     pub fn run(&mut self) {
