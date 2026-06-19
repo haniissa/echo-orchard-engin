@@ -8,25 +8,24 @@ pub struct Vertex {
 }
 
 //define the rectangle for our first tile
-pub const VERTICES: &[Vertex; 4] = &[
+pub const VERTICES: [Vertex; 4] = [
     Vertex {
         pos: [-0.5, -0.5],
         tex_coord: [0.0, 0.0],
-    },
-    Vertex {
-        pos: [0.5, -0.5],
-        tex_coord: [1.0, 0.0],
-    },
-    Vertex {
-        pos: [0.5, 0.5],
-        tex_coord: [1.0, 1.0],
-    },
+    }, // Top-Left
     Vertex {
         pos: [-0.5, 0.5],
         tex_coord: [0.0, 1.0],
-    },
+    }, // Bottom-Left
+    Vertex {
+        pos: [0.5, -0.5],
+        tex_coord: [1.0, 0.0],
+    }, // Top-Right
+    Vertex {
+        pos: [0.5, 0.5],
+        tex_coord: [1.0, 1.0],
+    }, // Bottom-Right
 ];
-
 impl Vertex {
     //Description of how to bind a collection of vertex data
     pub fn get_binding_description() -> vk::VertexInputBindingDescription {
