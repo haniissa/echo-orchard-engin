@@ -387,6 +387,149 @@ impl VulkanContext {
                 .unwrap();
         }
     }
+
+    pub fn create_buffer(
+        device: &ash::Device,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        size: vk::DeviceSize,
+        usage: vk::BufferUsageFlags,
+        properties: vk::MemoryPropertyFlags,
+    ) -> (vk::Buffer, vk::DeviceMemory) {
+        //1. Create the buffer handle
+        let buffer_info = vk::BufferCreateInfo::builder()
+            .size(size)
+            .usage(usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+
+        let buffer = unsafe { device.create_buffer(&buffer_info, None).unwrap() };
+
+        //2.Get memory requirements for this specific buffer type
+        let mem_requirements = unsafe { device.get_buffer_memory_requirements(buffer) };
+
+        //3. Find the right memory type index on your physical GPU
+        let mem_properties =
+            unsafe { instance.get_physical_device_memory_properties(physical_device) };
+        let mut memory_type_index = None;
+
+        for i in 0..mem_properties.memory_type_count {
+            if (mem_requirements.memory_type_bits & (1 << i)) != 0
+                && (mem_properties.memory_types[i as usize].property_flags & properties)
+                    == properties
+            {
+                memory_type_index = Some(i);
+                break;
+            }
+        }
+
+        let memory_type_index = memory_type_index.expect("Failed to find suitable memory type!");
+
+        //4. allocate physical GPU memory
+        let alloc_info = vk::MemoryAllocateInfo::builder()
+            .allocation_size(mem_requirements.size)
+            .memory_type_index(memory_type_index);
+
+        let buffer_memory = unsafe { device.allocate_memory(&alloc_info, None).unwrap() };
+
+        //5. Bind them together
+        unsafe { device.bind_buffer_memory(buffer, buffer_memory, 0).unwrap() };
+
+        (buffer, buffer_memory)
+    }
+    //Method for One-time Commands -------
+    pub fn begin_single_time_commands(
+        device: &ash::Device,
+        command_pool: vk::CommandPool,
+    ) -> vk::CommandBuffer {
+        let alloc_info = vk::CommandBufferAllocateInfo::builder()
+            .level(vk::CommandBufferLevel::PRIMARY)
+            .command_pool(command_pool)
+            .command_buffer_count(1);
+
+        let command_buffer = unsafe { device.allocate_command_buffers(&alloc_info).unwrap()[0] };
+        let begin_info = vk::CommandBufferBeginInfo::builder()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+
+        unsafe {
+            device
+                .begin_command_buffer(command_buffer, &begin_info)
+                .unwrap()
+        };
+        command_buffer
+    }
+
+    pub fn end_single_time_commands(
+        device: &ash::Device,
+        command_pool: vk::CommandPool,
+        graphics_queue: vk::Queue,
+        command_buffer: vk::CommandBuffer,
+    ) {
+        unsafe {
+            device.end_command_buffer(command_buffer).unwrap();
+
+            let command_buffers = [command_buffer];
+            let submit_info = vk::SubmitInfo::builder().command_buffers(&command_buffers);
+
+            device
+                .queue_submit(graphics_queue, &[submit_info.build()], vk::Fence::null())
+                .unwrap();
+            device.queue_wait_idle(graphics_queue).unwrap();
+            device.free_command_buffers(command_pool, &[command_buffer]);
+        }
+    }
+    //End ----- Method for One-time Commands -------
+    //Image Allocation Helper
+    pub fn create_image(
+        device: &ash::Device,
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        width: u32,
+        height: u32,
+        format: vk::Format,
+        tiling: vk::ImageTiling,
+        usage: vk::ImageUsageFlags,
+        properties: vk::MemoryPropertyFlags,
+    ) -> (vk::Image, vk::DeviceMemory) {
+        let image_info = vk::ImageCreateInfo::builder()
+            .image_type(vk::ImageType::TYPE_2D)
+            .extent(vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .format(format)
+            .tiling(tiling)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .usage(usage)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+
+        let image = unsafe { device.create_image(&image_info, None).unwrap() };
+        let mem_requirements = unsafe { device.get_image_memory_requirements(image) };
+        let mem_properties =
+            unsafe { instance.get_physical_device_memory_properties(physical_device) };
+
+        let mut memory_type_index = None;
+        for i in 0..mem_properties.memory_type_count {
+            if (mem_requirements.memory_type_bits & (1 << i) != 0)
+                && (mem_properties.memory_types[i as usize].property_flags & properties)
+                    == properties
+            {
+                memory_type_index = Some(i);
+                break;
+            }
+        }
+        let alloc_info = vk::MemoryAllocateInfo::builder()
+            .allocation_size(mem_requirements.size)
+            .memory_type_index(memory_type_index.unwrap());
+
+        let image_memory = unsafe { device.allocate_memory(&alloc_info, None).unwrap() };
+        unsafe { device.bind_image_memory(image, image_memory, 0).unwrap() };
+
+        (image, image_memory)
+    }
 }
 
 impl Drop for VulkanContext {
