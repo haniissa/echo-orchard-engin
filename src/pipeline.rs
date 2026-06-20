@@ -1,12 +1,18 @@
 use crate::vertex::Vertex;
 use crate::vulkan_context::VulkanContext;
 
-use ash::{Device, vk};
+use ash::{
+    Device,
+    vk::{self, DescriptorSetLayoutCreateInfo},
+};
 use std::ffi::CStr;
 
 pub struct PipelineManager {
     pub pipeline: vk::Pipeline,
     pub layout: vk::PipelineLayout,
+    pub descriptor_set_layout: vk::DescriptorSetLayout,
+    pub vert_module: vk::ShaderModule,
+    pub frag_module: vk::ShaderModule,
     pub device: ash::Device,
 }
 
