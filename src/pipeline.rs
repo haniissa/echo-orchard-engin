@@ -20,7 +20,11 @@ pub struct PipelineManager {
 
 impl PipelineManager {
     //A simplified view of the pipeline layout configuration
-    pub fn create_pipeline(device: &ash::Device, render_pass: vk::RenderPass) -> Self {
+    pub fn create_pipeline(
+        device: &ash::Device,
+        render_pass: vk::RenderPass,
+        texture: &crate::texture::Texture,
+    ) -> Self {
         //1. Load the shaders we compiled with build.rs
         let vert_module = VulkanContext::create_shader_module(
             device,
@@ -78,19 +82,88 @@ impl PipelineManager {
             .vertex_attribute_descriptions(&attribute_descriptions)
             .build();
 
-        //3. Pipeline Layout (How data enters the pipeline)
-        let pipeline_layout_info = vk::PipelineLayoutCreateInfo::default();
+        //Pipline layout (how data enters the pipeline)
+        // let pipeline_layout_info = vk::PipelineLayoutCreateInfo::default();
+        let set_layouts = [descriptor_set_layout];
+
+        //Push constants range
+        let push_constant_ranges = [vk::PushConstantRange::builder()
+            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
+            .offset(0)
+            .size(std::mem::size_of::<crate::pipeline::SpritePushConstant>() as u32)
+            .build()];
+
+        let pipeline_layout_info = vk::PipelineLayoutCreateInfo::builder()
+            .set_layouts(&set_layouts)
+            .push_constant_ranges(&push_constant_ranges)
+            .build();
+
         let layout = unsafe {
             device
                 .create_pipeline_layout(&pipeline_layout_info, None)
                 .unwrap()
         };
 
-        //4. The full configuration (The "Monster" Struct)
+        //4. Define how raw vertices are assembled into geometry primitives
+        let input_assembly_info = vk::PipelineInputAssemblyStateCreateInfo::builder()
+            .topology(vk::PrimitiveTopology::TRIANGLE_STRIP) //Perfect for an index-less 4-vertex quad!
+            .primitive_restart_enable(false);
+
+        //1. Viewport & Scissor (Defines the drawing window boundary)
+        let viewports = [vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        }];
+        let scissors = [vk::Rect2D {
+            offset: vk::Offset2D { x: 0, y: 0 },
+            extent: vk::Extent2D {
+                width: 800,
+                height: 600,
+            },
+        }];
+
+        let viewport_state_info = vk::PipelineViewportStateCreateInfo::builder()
+            .viewports(&viewports)
+            .scissors(&scissors);
+
+        //2. Rasterizer (Turns geometry into fragments/pixels)
+        let rasterizer_info = vk::PipelineRasterizationStateCreateInfo::builder()
+            .depth_clamp_enable(false)
+            .rasterizer_discard_enable(false)
+            .polygon_mode(vk::PolygonMode::FILL)
+            .cull_mode(vk::CullModeFlags::NONE) //Turn off culling so orient
+            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+            .line_width(1.0);
+
+        //2.Multisampler (For anti-aliasing - leave disabled for pixel art!)
+        let multisample_info = vk::PipelineMultisampleStateCreateInfo::builder()
+            .rasterization_samples(vk::SampleCountFlags::TYPE_1)
+            .sample_shading_enable(false);
+
+        //4.Color Blending (Tells vulkan how to mix overlapping transparent)
+        let color_blend_attachment = vk::PipelineColorBlendAttachmentState::builder()
+            .color_write_mask(vk::ColorComponentFlags::RGBA)
+            .blend_enable(false)
+            .build();
+
+        let color_blend_info = vk::PipelineColorBlendStateCreateInfo::builder()
+            .logic_op_enable(false)
+            .attachments(std::slice::from_ref(&color_blend_attachment));
+
+        //5. The full configuration (The "Monster" Struct)
         let pipeline_info = vk::GraphicsPipelineCreateInfo::builder()
             .stages(&shader_stages)
             //... here you would assInputAssembly, Viewport, Rasterizer, etc.
             .vertex_input_state(&vertex_input_info)
+            .input_assembly_state(&input_assembly_info)
+            .viewport_state(&viewport_state_info)
+            .rasterization_state(&rasterizer_info)
+            .multisample_state(&multisample_info)
+            .color_blend_state(&color_blend_info)
             .layout(layout)
             .render_pass(render_pass)
             .subpass(0);
