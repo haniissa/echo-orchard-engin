@@ -195,6 +195,12 @@ impl Drop for PipelineManager {
             // Note: You will need to store `device` inside your PipelineManager
             self.device.destroy_pipeline(self.pipeline, None);
             self.device.destroy_pipeline_layout(self.layout, None);
+            self.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device
+                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
+            self.device.destroy_shader_module(self.vert_module, None);
+            self.device.destroy_shader_module(self.frag_module, None);
         }
     }
 }
