@@ -6,26 +6,34 @@ pub struct Vertex {
     pub pos: [f32; 2],
     pub tex_coord: [f32; 2],
 }
-
+/*
+// To make it full screen, set positions to:
+// Top-Left:  [-1.0, -1.0]
+// Bottom-Left: [-1.0,  1.0]
+// Top-Right:   [ 1.0, -1.0]
+// Bottom-Right: [ 1.0,  1.0]
+*/
 //define the rectangle for our first tile
 pub const VERTICES: [Vertex; 4] = [
     Vertex {
-        pos: [-0.5, -0.5],
+        pos: [-1.0, -1.0],
         tex_coord: [0.0, 0.0],
     }, // Top-Left
     Vertex {
-        pos: [-0.5, 0.5],
+        pos: [-1.0, 1.0],
         tex_coord: [0.0, 1.0],
     }, // Bottom-Left
     Vertex {
-        pos: [0.5, -0.5],
+        pos: [1.0, -1.0],
         tex_coord: [1.0, 0.0],
     }, // Top-Right
     Vertex {
-        pos: [0.5, 0.5],
+        pos: [1.0, 1.0],
         tex_coord: [1.0, 1.0],
     }, // Bottom-Right
 ];
+
+
 impl Vertex {
     //Description of how to bind a collection of vertex data
     pub fn get_binding_description() -> vk::VertexInputBindingDescription {
