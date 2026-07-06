@@ -289,7 +289,13 @@ impl VulkanContext {
         }
     }
 
-    pub fn draw_frame(&mut self, active_pipeline: vk::Pipeline) {
+    pub fn draw_frame(
+        &mut self,
+        active_pipeline: vk::Pipeline,
+        pipeline_layout: vk::PipelineLayout,
+        descriptor_set: vk::DescriptorSet,
+        sprite_data: &crate::commands::SpritePushConstant, // accept dynamic data here
+    ) {
         unsafe {
             // 1. Wait until the GPU is done with this command buffer from the last frame
             self.device
@@ -349,6 +355,47 @@ impl VulkanContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 active_pipeline,
             );
+            //Bind vertex buffers
+            let vertex_buffers = [self.vertex_buffer];
+            let offsets = [0];
+            self.device
+                .cmd_bind_vertex_buffers(self.command_buffer, 0, &vertex_buffers, &offsets);
+
+            //Bind our texture descriptor set to Set 0
+            self.device.cmd_bind_descriptor_sets(
+                self.command_buffer,
+                vk::PipelineBindPoint::GRAPHICS,
+                pipeline_layout,
+                0,
+                &[descriptor_set],
+                &[],
+            );
+
+            //Let's configure a push constant to test a single segment of your tileset sheet:
+            // let test_sprite = crate::commands::SpritePushConstant {
+            //     position: [-0.5, -0.5], // Position on screen
+            //     scale: [0.5, 0.5],      // make it half size
+            //     uv_offset: [0.0, 0.0],  //Top-left corner of the asset sheet
+            //     uv_scale: [0.25, 0.25], //Crop it to show only 1/16th of the sheet area
+            // };
+
+            //Convert your struct to raw bytes and push it to the command pipline
+            //Convert dynamic player sprite data to taw bytes and push it
+            let push_bytes = std::slice::from_raw_parts(
+                sprite_data as *const _ as *const u8,
+                std::mem::size_of::<crate::commands::SpritePushConstant>(),
+            );
+
+            self.device.cmd_push_constants(
+                self.command_buffer,
+                pipeline_layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                push_bytes,
+            );
+            //ISSUE the DRAW CALL!
+            //4 vertices, 1 instance, starting at vertex 0, instance 0
+            self.device.cmd_draw(self.command_buffer, 4, 1, 0, 0);
 
             // 7. end RenderPass & Stop Recording
             self.device.cmd_end_render_pass(self.command_buffer);
@@ -535,19 +582,23 @@ impl VulkanContext {
 impl Drop for VulkanContext {
     fn drop(&mut self) {
         unsafe {
+            //Wait for GPU to finish
+            self.device.device_wait_idle().unwrap();
+
             //1. Destroy framebuffers
             for &framebuffer in &self.framebuffers {
                 self.device.destroy_framebuffer(framebuffer, None);
             }
+            //Destroy render pass
             self.device.destroy_render_pass(self.render_pass, None); //   Destroy pass AFTER framebuffer
 
             //Clearn up swapchain images
-            // 3. Destroy image views
+            // 2. Destroy image views
             for view in &self.swapchain_image_views {
                 self.device.destroy_image_view(*view, None);
             }
 
-            //4. Destroy synchronization primitives (DEFORE device destruction)
+            // 3, Destroy synchronization primitives
             self.device
                 .destroy_semaphore(self.image_available_semaphore, None);
 
@@ -558,19 +609,28 @@ impl Drop for VulkanContext {
 
             self.device.destroy_command_pool(self.command_pool, None);
 
-            //5. Destroy device (this also frees command buffers/pools)
+            //4.Destroy buffer and free memory (BEFORE device destruction)
+            self.device.destroy_buffer(self.vertex_buffer, None);
+            self.device.free_memory(self.vertex_buffer_memory, None);
+
+            //6. Destroy swapchain
             self.swapchain_loader
                 .destroy_swapchain(self.swapchain, None);
 
-            //6. Destroy device (this also frees command buffers/pools)
+            //7. Destroy device after swapchain
             self.device.destroy_device(None);
 
-            //7. Destroy surface
-            // self.instance.destroy_surface(self.surface, None);
+            //8. Destroy surface
             self.surface_loader.destroy_surface(self.surface, None);
 
             //8. Destroy instance
             self.instance.destroy_instance(None);
+
+            // //9. Destroy descriptor_pool and descriptor_set_layout
+            // self.device
+            //     .destroy_descriptor_pool(self.descriptor_pool, None);
+            // self.device
+            //     .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }
     }
 }
