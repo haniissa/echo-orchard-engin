@@ -1,6 +1,7 @@
 use crate::vertex::Vertex;
 use crate::vulkan_context::VulkanContext;
 
+use crate::commands::SpritePushConstant;
 use ash::{
     Device,
     vk::{self, DescriptorSetLayoutCreateInfo},
@@ -16,6 +17,7 @@ pub struct PipelineManager {
     pub vert_module: vk::ShaderModule,
     pub frag_module: vk::ShaderModule,
     pub device: ash::Device,
+    pub texture: crate::texture::Texture,
 }
 
 impl PipelineManager {
@@ -23,7 +25,7 @@ impl PipelineManager {
     pub fn create_pipeline(
         device: &ash::Device,
         render_pass: vk::RenderPass,
-        texture: &crate::texture::Texture,
+        texture: crate::texture::Texture,
     ) -> Self {
         //1. Load the shaders we compiled with build.rs
         let vert_module = VulkanContext::create_shader_module(
@@ -72,7 +74,7 @@ impl PipelineManager {
 
         //5. Create and Write Descriptor Set
         let descriptor_set =
-            Self::create_descriptor_set(device, descriptor_pool, descriptor_set_layout, texture);
+            Self::create_descriptor_set(device, descriptor_pool, descriptor_set_layout, &texture);
 
         let binding_descriptions = [Vertex::get_binding_description()];
         let attribute_descriptions = Vertex::get_attribute_description();
@@ -188,6 +190,7 @@ impl PipelineManager {
             vert_module,
             frag_module,
             device: device.clone(),
+            texture,
         }
     }
 
@@ -266,6 +269,13 @@ impl Drop for PipelineManager {
         unsafe {
             // We pass the device down or keep a reference to destroy these
             // Note: You will need to store `device` inside your PipelineManager
+            //Destroy the texture GPU resources
+            self.device.destroy_sampler(self.texture.sampler, None);
+            self.device.destroy_image_view(self.texture.view, None);
+            self.device.destroy_image(self.texture.image, None);
+            self.device.free_memory(self.texture.memory, None);
+
+            //Destory pipeline resources
             self.device.destroy_pipeline(self.pipeline, None);
             self.device.destroy_pipeline_layout(self.layout, None);
             self.device
