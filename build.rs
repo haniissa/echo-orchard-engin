@@ -4,8 +4,8 @@ use std::process::Command;
 
 fn main() {
     //1.Tell Cargo to rerun this script if the shaders change
-    println!("cargo:return-if-changed=shaders/base.vert");
-    println!("cargo:return-if-changed=shaders/base.frag");
+    println!("cargo:rerun-if-changed=shaders/base.vert");
+    println!("cargo:rerun-if-changed=shaders/base.frag");
 
     //2. Define the path to glslc (using your specific path)
     // Senior Note: In a final version, we'd look this up via environment
