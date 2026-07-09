@@ -1,8 +1,10 @@
 // mod mode;
 // use mode::{Engine, VulkanContext};
+mod commands;
 mod engine;
 mod pipeline;
 mod render_pass;
+mod texture;
 mod vertex;
 mod vulkan_context;
 
