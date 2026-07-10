@@ -3,8 +3,12 @@ use ash::{
     extensions::khr::Swapchain,
     vk::{self, Framebuffer, Handle},
 };
+use image::buffer;
 use sdl3::{surface, video::VkInstance};
 use std::ffi::CString;
+
+use crate::commands::SpritePushConstant;
+use crate::{pipeline, vertex::VERTICES};
 
 pub struct VulkanContext {
     pub entry: Entry,
@@ -27,6 +31,11 @@ pub struct VulkanContext {
     pub in_flight_fence: vk::Fence,
     pub graphics_queue: vk::Queue,
     pub command_pool: vk::CommandPool,
+    pub vertex_buffer: vk::Buffer,
+    pub vertex_buffer_memory: vk::DeviceMemory,
+    // pub pipeline_layout: vk::PipelineLayout,
+    // pub descriptor_pool: vk::DescriptorPool,
+    // pub descriptor_set: vk::DescriptorSet,
 }
 
 impl VulkanContext {
@@ -237,6 +246,35 @@ impl VulkanContext {
             unsafe { device.create_semaphore(&semaphore_info, None).unwrap() };
         let in_flight_fence = unsafe { device.create_fence(&fence_info, None).unwrap() };
 
+        let buffer_size =
+            (std::mem::size_of::<crate::vertex::Vertex>() * VERTICES.len()) as vk::DeviceSize;
+
+        //We use HOST_VISIBLE (so the CPU can write to it) and HOST_COHERENT (so changes flush instantly)
+        let (vertex_buffer, vertex_buffer_memory) = Self::create_buffer(
+            &device,
+            &instance,
+            physical_device,
+            buffer_size,
+            vk::BufferUsageFlags::VERTEX_BUFFER,
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+        );
+        //🗺️ Map the
+        // GPU memory so the CPU can write to it
+        unsafe {
+            let data_ptr = device
+                .map_memory(
+                    vertex_buffer_memory,
+                    0,
+                    buffer_size,
+                    vk::MemoryMapFlags::empty(),
+                )
+                .unwrap();
+
+            //copy the Rust array directly into th eraw GPmemory pointer
+            std::ptr::copy_nonoverlapping(VERTICES.as_ptr(), data_ptr as *mut _, VERTICES.len());
+            device.unmap_memory(vertex_buffer_memory);
+        }
+
         Self {
             entry,
             instance,
@@ -258,6 +296,11 @@ impl VulkanContext {
             graphics_queue,
             command_pool,
             surface_loader,
+            vertex_buffer,
+            vertex_buffer_memory,
+            // pipeline_layout,
+            // descriptor_pool,
+            // descriptor_set,
         }
     }
     //Helper: pick a physical device that supports the given surface
@@ -350,6 +393,7 @@ impl VulkanContext {
                 vk::SubpassContents::INLINE,
             );
             // [FUTURE HOME OF YOUR DRAW_TILE CALLS]
+            // Bind graphics pipeline
             self.device.cmd_bind_pipeline(
                 self.command_buffer,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -422,6 +466,7 @@ impl VulkanContext {
                 .unwrap();
 
             //9. Present the finished image back onto your Window screen!
+            //- Present to screen
             let swapchains = [self.swapchain];
             let image_indices = [image_index];
             let present_info = vk::PresentInfoKHR::builder()
@@ -601,10 +646,8 @@ impl Drop for VulkanContext {
             // 3, Destroy synchronization primitives
             self.device
                 .destroy_semaphore(self.image_available_semaphore, None);
-
             self.device
                 .destroy_semaphore(self.render_finished_semaphore, None);
-
             self.device.destroy_fence(self.in_flight_fence, None);
 
             self.device.destroy_command_pool(self.command_pool, None);
