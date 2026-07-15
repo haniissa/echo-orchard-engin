@@ -5,6 +5,7 @@ use crate::vulkan_context::{self, VulkanContext};
 
 use ash::vk;
 use sdl3::Sdl;
+use sdl3::libc::time;
 use sdl3::pixels::Color;
 use sdl3::sys::keyboard;
 use sdl3::video::Window;
@@ -65,22 +66,52 @@ impl Engine {
 
         println!("[SYSTEM]: Simulation Link Established.");
 
-        //Fixed configuration speed per frame
-        let move_speed = 0.02_f32;
-
         //Track grid indices dynamically
         let mut player_pos = [0.0, 0.0]; // This tracks your screen position
         let mut tile_column = 0; // This tracks your frame/ animation
         let mut tile_row = 0;
+        let mut w_pressed: bool = false;
+        let mut a_pressed: bool = false;
+        let mut s_pressed: bool = false;
+        let mut d_pressed: bool = false;
 
         //Your active character asset sheet properties:
         // "Idle_Down-Sheet.png" typically has 4 frames, each 16X16 pixels
         //Your image properties (adjust these to match your exact file's pixel dimensions!)
-        let single_tile_size = 16;
-        let total_sheet_width = 64; // 4 frames * 16 pixels = 64 width
-        let total_sheet_height = 64; // 1 frame height = 16 height
+        let single_tile_size = 64;
+        let total_sheet_width = 256; // 4 frames * 64 pixels = 256 width
+        // let total_sheet_width = ; // 4 frames * 64 pixels = 256 width
+        let total_sheet_height = 64; // 1 frame height = 64 height
+
+        //Calculate maximum columns available on the sheet (256 / 64 = 64)
+        let max_columns = total_sheet_width / single_tile_size;
+
+        //✨ animation Timer setup using SDL's clock ticks
+        let mut last_animation_time = std::time::Instant::now();
+        let animation_speed_ms = std::time::Duration::from_millis(150); // speed change frame every 150 ms
+
+        //✨ Delta Time Tracker Setup
+        let mut last_frame_time = std::time::Instant::now();
+
+        //Fixed configuration speed per frame
+        let move_speed_per_second = 2.0_f32;
 
         while running {
+            //Calculate elapsed time for this frame
+            let now = std::time::Instant::now();
+            let delta_time = now.duration_since(last_frame_time).as_secs_f32();
+            last_frame_time = now;
+
+            //1. handle Automatic Animation Updates
+            if last_animation_time.elapsed() >= animation_speed_ms {
+                //Step to the next frame column, wrapping around when reaching the edge
+                tile_column = (tile_column + 1) % max_columns;
+                last_animation_time = std::time::Instant::now();
+            }
+            //2. compute dynamic frame speed
+            let current_move_step = move_speed_per_second * delta_time;
+            //handle input
+
             for event in event_pump.poll_iter() {
                 match event {
                     sdl3::event::Event::Quit { .. } => {
@@ -91,21 +122,15 @@ impl Engine {
                         keycode: Some(key), ..
                     } => {
                         match key {
-                            sdl3::keyboard::Keycode::W => player_pos[1] -= move_speed, //Move Up (Vulkan Y-down space)
-                            sdl3::keyboard::Keycode::S => player_pos[1] += move_speed, //Move down
-                            sdl3::keyboard::Keycode::A => player_pos[0] -= move_speed, //Move left
-                            sdl3::keyboard::Keycode::D => player_pos[0] += move_speed, //Move right
+                            sdl3::keyboard::Keycode::W => w_pressed = true, //Move Up (Vulkan Y-down space)
+                            sdl3::keyboard::Keycode::S => s_pressed = true, //Move down
+                            sdl3::keyboard::Keycode::A => a_pressed = true, //Move left
+                            sdl3::keyboard::Keycode::D => d_pressed = true, //Move right
 
-                            //✨ Use Left/Right Arrow keys to switch which tile image frame you see!
-                            sdl3::keyboard::Keycode::Right => tile_column = (tile_column + 1) % 4, // loop between frames 0-3
-                            sdl3::keyboard::Keycode::Left => {
-                                if tile_column > 0 {
-                                    tile_column -= 1;
-                                } else {
-                                    tile_column = 3;
-                                }
+                            //use arrow keys to change rows (e.g. changing directions)
+                            sdl3::keyboard::Keycode::Down => {
+                                tile_row = (tile_row + 1) % (total_sheet_height / single_tile_size);
                             }
-                            sdl3::keyboard::Keycode::Down => tile_row += 1,
                             sdl3::keyboard::Keycode::Up => {
                                 if tile_row > 0 {
                                     tile_row -= 1;
@@ -117,14 +142,38 @@ impl Engine {
                             _ => {}
                         }
                     }
+                    sdl3::event::Event::KeyUp {
+                        keycode: Some(key), ..
+                    } => match key {
+                        sdl3::keyboard::Keycode::W => w_pressed = false,
+                        sdl3::keyboard::Keycode::S => s_pressed = false,
+                        sdl3::keyboard::Keycode::A => a_pressed = false,
+                        sdl3::keyboard::Keycode::D => d_pressed = false,
+                        _ => {}
+                    },
                     _ => {}
                 }
+            }
+
+            // 3. Apply smooth movement otside the event loop
+            let current_move_step = move_speed_per_second * delta_time;
+            if w_pressed {
+                player_pos[1] -= current_move_step;
+            }
+            if s_pressed {
+                player_pos[1] += current_move_step;
+            }
+            if a_pressed {
+                player_pos[0] -= current_move_step;
+            }
+            if d_pressed {
+                player_pos[0] += current_move_step;
             }
 
             //Generate the push constant calculations for this frame dynamically!
             let current_frame_push = SpritePushConstant::from_grid(
                 player_pos,
-                [0.2, 0.2], // Scale it down so it looks like a proper little sprite/tile!
+                [0.15, 0.25], // Scale it down so it looks like a proper little sprite/tile!
                 tile_column,
                 tile_row,
                 single_tile_size,
@@ -133,6 +182,7 @@ impl Engine {
                 total_sheet_height,
             );
 
+            //render
             //Tell Vulkan to kick off the next frame execution
             self.vk_context.draw_frame(
                 self.pipeline_manager.pipeline,
@@ -152,15 +202,6 @@ impl Engine {
                     float32: [0.1, 0.1, 0.1, 1.0],
                 }, //dark gray
             }];
-
-            // let render_pass_begin_info = vk::RenderPassBeginInfo::builder()
-            //     .render_pass(self.vk_context.render_pass)
-            //     .framebuffer(self.vk_context.framebuffers[0]) // Get first framebuffer
-            //     .render_area(vk::Rect2D {
-            //         offset: vk::Offset2D { x: 0, y: 0 },
-            //         extent: self.vk_context.swapchain_extent, // from your vulkanContext
-            //     })
-            //     .clear_values(&clear_values);
         }
         println!("[SYSTEM]: Simulation Terminated.");
     }
