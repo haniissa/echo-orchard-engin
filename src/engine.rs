@@ -3,6 +3,7 @@ use crate::pipeline::{self, PipelineManager};
 use crate::commands::SpritePushConstant;
 use crate::vulkan_context::{self, VulkanContext};
 
+use crate::camera::Camera2D;
 use ash::vk;
 use sdl3::Sdl;
 use sdl3::libc::time;
@@ -54,40 +55,33 @@ impl Engine {
         }
     }
     pub fn run(&mut self) {
-        // //1.create the persistent state for our player sprite
-        // let mut player_sprite = SpritePushConstant {
-        //     position: [0.0, 0.0],  //Start right at the screen center
-        //     scale: [0.3, 0.3],     //Keep it a reasonable box size Quad size
-        //     uv_offset: [0.0, 0.0], //Full sheet for now top-left of the first-frame
-        //     uv_scale: [0.25, 1.0], // if the sheet has 4 horizontal framws , only display 1/4 of the width
-        // };
-
         let mut event_pump = self.sdl_context.event_pump().unwrap();
         let mut running: bool = true;
 
         println!("[SYSTEM]: Simulation Link Established.");
 
         //Track grid indices dynamically
-        let mut player_pos = [0.0, 0.0]; // This tracks your screen position
+        //✨ Initialize 2D Camera matching window size (e.g. 1280 x 720)
+        let mut camera = Camera2D::new(1280.0, 720.0);
+        camera.zoom = 2.0; //Zoom in 2x for a nice pixel art retro feel!
+
+        //✨ Player world position in PIXELS (start at X: 0, Y:0)
+        let mut player_pos = [0.0_f32, 0.0f32];
+
         let mut tile_column = 0; // This tracks your frame/ animation
         let mut tile_row = 0;
-        // let mut w_pressed: bool = false;
-        // let mut a_pressed: bool = false;
-        // let mut s_pressed: bool = false;
-        // let mut d_pressed: bool = false;
 
         //Your active character asset sheet properties:
         // "Idle_Down-Sheet.png" typically has 4 frames, each 16X16 pixels
         //Your image properties (adjust these to match your exact file's pixel dimensions!)
         let single_tile_size = 64;
         let total_sheet_width = 384; // 4 frames * 64 pixels = 256 width
-        // let total_sheet_width = ; // 4 frames * 64 pixels = 256 width
         let total_sheet_height = 192; // 1 frame height = 64 height
 
         //Calculate maximum columns available on the sheet (256 / 64 = 64)
         let max_columns = total_sheet_width / single_tile_size;
 
-        //✨ animation Timer setup using SDL's clock ticks
+        //✨ animation Timer setup using SDL's' clock ticks
         let mut last_animation_time = std::time::Instant::now();
         let animation_speed_ms = std::time::Duration::from_millis(150); // speed change frame every 150 ms
 
@@ -95,7 +89,7 @@ impl Engine {
         let mut last_frame_time = std::time::Instant::now();
 
         //Fixed configuration speed per frame
-        let move_speed_per_second = 2.0_f32;
+        let move_speed_per_second = 200.0_f32;
 
         //Track movement state so we only animate when moving
         let mut is_moving = false;
@@ -136,46 +130,12 @@ impl Engine {
                 is_moving = true;
             }
 
+            //✨ Make camera smoothly track the player position! (0.1 = smooth inertia)
+            camera.follow(player_pos, 0.1);
+
             for event in event_pump.poll_iter() {
-                match event {
-                    sdl3::event::Event::Quit { .. } => {
-                        running = false;
-                    }
-                    _ => {} //SDL3 Keyboard polling handlers
-                            // sdl3::event::Event::KeyDown {
-                            //     keycode: Some(key), ..
-                            // } => {
-                            //     match key {
-                            //         sdl3::keyboard::Keycode::W => w_pressed = true, //Move Up (Vulkan Y-down space)
-                            //         sdl3::keyboard::Keycode::S => s_pressed = true, //Move down
-                            //         sdl3::keyboard::Keycode::A => a_pressed = true, //Move left
-                            //         sdl3::keyboard::Keycode::D => d_pressed = true, //Move right
-
-                            //         //use arrow keys to change rows (e.g. changing directions)
-                            //         sdl3::keyboard::Keycode::Down => {
-                            //             tile_row = (tile_row + 1) % (total_sheet_height / single_tile_size);
-                            //         }
-                            //         sdl3::keyboard::Keycode::Up => {
-                            //             if tile_row > 0 {
-                            //                 tile_row -= 1;
-                            //             }
-                            //         }
-
-                            //         // close the window
-                            //         // sdl3::keyboard::Keycode::Y => self.window::,
-                            //         _ => {}
-                            //     }
-                            // }
-                            // sdl3::event::Event::KeyUp {
-                            //     keycode: Some(key), ..
-                            // } => match key {
-                            //     sdl3::keyboard::Keycode::W => w_pressed = false,
-                            //     sdl3::keyboard::Keycode::S => s_pressed = false,
-                            //     sdl3::keyboard::Keycode::A => a_pressed = false,
-                            //     sdl3::keyboard::Keycode::D => d_pressed = false,
-                            //     _ => {}
-                            // },
-                            // _ => {}
+                if let sdl3::event::Event::Quit { .. } = event {
+                    running = false;
                 }
             }
 
@@ -192,9 +152,10 @@ impl Engine {
             }
 
             //Generate the push constant calculations for this frame dynamically!
-            let current_frame_push = SpritePushConstant::from_grid(
+            let current_frame_push = SpritePushConstant::from_grid_world(
                 player_pos,
-                [0.15, 0.25], // Scale it down so it looks like a proper little sprite/tile!
+                [64.0, 64.0], //Render as 64x64 pixel sprite in the world
+                &camera,
                 tile_column,
                 tile_row,
                 single_tile_size,
@@ -216,13 +177,6 @@ impl Engine {
             unsafe {
                 self.vk_context.device.device_wait_idle().unwrap();
             }
-
-            // Game logic and vulkan Draw calls will go here
-            // let clear_values = [vk::ClearValue {
-            //     color: vk::ClearColorValue {
-            //         float32: [0.1, 0.1, 0.1, 1.0],
-            //     }, //dark gray
-            // }];
         }
         println!("[SYSTEM]: Simulation Terminated.");
     }

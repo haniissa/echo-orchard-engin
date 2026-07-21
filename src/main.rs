@@ -1,5 +1,6 @@
 // mod mode;
 // use mode::{Engine, VulkanContext};
+mod camera;
 mod commands;
 mod engine;
 mod pipeline;
