@@ -6,6 +6,7 @@ mod engine;
 mod pipeline;
 mod render_pass;
 mod texture;
+mod tilemap;
 mod vertex;
 mod vulkan_context;
 
