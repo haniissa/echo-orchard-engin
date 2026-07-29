@@ -22,7 +22,7 @@ impl Camera2D {
 
         //Scale by viewport dimensions and zoom
         let ndc_x = (rel_x * self.zoom) / (self.viewport_size[0] / 2.0);
-        let ndc_y = (rel_x * self.zoom) / (self.viewport_size[1] / 2.0);
+        let ndc_y = (rel_y * self.zoom) / (self.viewport_size[1] / 2.0);
 
         [ndc_x, ndc_y]
     }
