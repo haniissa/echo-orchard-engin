@@ -221,12 +221,12 @@ impl PipelineManager {
     pub fn create_descriptor_pool(device: &ash::Device) -> vk::DescriptorPool {
         let pool_sizes = [vk::DescriptorPoolSize::builder()
             .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(1) // Allocating space for 1 texture descriptor
+            .descriptor_count(10) // Allocating space for 1 texture descriptor
             .build()];
 
         let pool_info = vk::DescriptorPoolCreateInfo::builder()
             .pool_sizes(&pool_sizes)
-            .max_sets(1); // We only need 1 descriptor set for our current test texture
+            .max_sets(10); // We only need 1 descriptor set for our current test texture
 
         unsafe {
             device
@@ -267,6 +267,17 @@ impl PipelineManager {
             device.update_descriptor_sets(&[descriptor_write.build()], &[]);
         }
         descriptor_set
+    }
+    pub fn create_extra_descriptor_set(
+        &self,
+        texture: &crate::texture::Texture,
+    ) -> vk::DescriptorSet {
+        Self::create_descriptor_set(
+            &self.device,
+            self.descriptor_pool,
+            self.descriptor_set_layout,
+            texture,
+        )
     }
 }
 
