@@ -337,7 +337,7 @@ impl VulkanContext {
         active_pipeline: vk::Pipeline,
         pipeline_layout: vk::PipelineLayout,
         descriptor_set: vk::DescriptorSet,
-        sprite_data: &crate::commands::SpritePushConstant, // accept dynamic data here
+        batches: &[(vk::DescriptorSet, &[crate::commands::SpritePushConstant])], // accept dynamic data here
     ) {
         unsafe {
             // 1. Wait until the GPU is done with this command buffer from the last frame
@@ -406,40 +406,35 @@ impl VulkanContext {
                 .cmd_bind_vertex_buffers(self.command_buffer, 0, &vertex_buffers, &offsets);
 
             //Bind our texture descriptor set to Set 0
-            self.device.cmd_bind_descriptor_sets(
-                self.command_buffer,
-                vk::PipelineBindPoint::GRAPHICS,
-                pipeline_layout,
-                0,
-                &[descriptor_set],
-                &[],
-            );
+            for (descriptor_set, sprites) in batches {
+                self.device.cmd_bind_descriptor_sets(
+                    self.command_buffer,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    pipeline_layout,
+                    0,
+                    &[*descriptor_set],
+                    &[],
+                );
 
-            //Let's configure a push constant to test a single segment of your tileset sheet:
-            // let test_sprite = crate::commands::SpritePushConstant {
-            //     position: [-0.5, -0.5], // Position on screen
-            //     scale: [0.5, 0.5],      // make it half size
-            //     uv_offset: [0.0, 0.0],  //Top-left corner of the asset sheet
-            //     uv_scale: [0.25, 0.25], //Crop it to show only 1/16th of the sheet area
-            // };
-
-            //Convert your struct to raw bytes and push it to the command pipline
-            //Convert dynamic player sprite data to taw bytes and push it
-            let push_bytes = std::slice::from_raw_parts(
-                sprite_data as *const _ as *const u8,
-                std::mem::size_of::<crate::commands::SpritePushConstant>(),
-            );
-
-            self.device.cmd_push_constants(
-                self.command_buffer,
-                pipeline_layout,
-                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                0,
-                push_bytes,
-            );
-            //ISSUE the DRAW CALL!
-            //4 vertices, 1 instance, starting at vertex 0, instance 0
-            self.device.cmd_draw(self.command_buffer, 4, 1, 0, 0);
+                //Convert your struct to raw bytes and push it to the command pipline
+                //Convert dynamic player sprite data to taw bytes and push it
+                for sprite in *sprites {
+                    let push_bytes = std::slice::from_raw_parts(
+                        sprite as *const _ as *const u8, // cast tuple pointer &(DescriptorSet, &[SpritePushConstant]) to u8!
+                        std::mem::size_of::<crate::commands::SpritePushConstant>(),
+                    );
+                    self.device.cmd_push_constants(
+                        self.command_buffer,
+                        pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                        0,
+                        push_bytes,
+                    );
+                    //ISSUE the DRAW CALL!
+                    //4 vertices, 1 instance, starting at vertex 0, instance 0
+                    self.device.cmd_draw(self.command_buffer, 4, 1, 0, 0);
+                }
+            }
 
             // 7. end RenderPass & Stop Recording
             self.device.cmd_end_render_pass(self.command_buffer);
@@ -668,12 +663,6 @@ impl Drop for VulkanContext {
 
             //8. Destroy instance
             self.instance.destroy_instance(None);
-
-            // //9. Destroy descriptor_pool and descriptor_set_layout
-            // self.device
-            //     .destroy_descriptor_pool(self.descriptor_pool, None);
-            // self.device
-            //     .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }
     }
 }
