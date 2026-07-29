@@ -1,9 +1,10 @@
 use crate::pipeline::{self, PipelineManager};
 // use crate::render_pass::{self, create_render_pass};
+use crate::camera::Camera2D;
 use crate::commands::SpritePushConstant;
+use crate::tilemap::{MAP_HEIGHT, MAP_WIDTH, SAMPLE_MAP, TILE_SIZE};
 use crate::vulkan_context::{self, VulkanContext};
 
-use crate::camera::Camera2D;
 use ash::vk;
 use sdl3::Sdl;
 use sdl3::libc::time;
@@ -16,6 +17,10 @@ pub struct Engine {
     pub window: Window,
     pub pipeline_manager: PipelineManager,
     pub vk_context: VulkanContext,
+    //✨ Store descriptor sets for each texture
+    pub player_descriptor_set: ash::vk::DescriptorSet,
+    pub tileset_descriptor_set: ash::vk::DescriptorSet,
+    pub tileset_texture: crate::texture::Texture, // stroe texture here
 }
 
 impl Engine {
@@ -32,26 +37,43 @@ impl Engine {
         let vk_context = VulkanContext::new(&window);
 
         //load a texture first
-        let texture = crate::texture::Texture::load_from_file(
+        let texture_player = crate::texture::Texture::load_from_file(
             &vk_context.device,
             &vk_context.instance,
             vk_context.physical_device,
             vk_context.command_pool,
             vk_context.graphics_queue,
             std::path::Path::new(
-                // "assets/Entities/Characters/Body_A/Animations/Idle_Base/Idle_Down-Sheet.png",
                 "assets/Entities/Characters/Body_A/Animations/Carry_Walk/Carry_Walk-up-side-down.png",
             ),
         );
 
-        let pipeline_manager =
-            PipelineManager::create_pipeline(&vk_context.device, vk_context.render_pass, texture);
+        let pipeline_manager = PipelineManager::create_pipeline(
+            &vk_context.device,
+            vk_context.render_pass,
+            texture_player,
+        );
+        let player_descriptor_set = pipeline_manager.descriptor_set;
+
+        let texture_tilset = crate::texture::Texture::load_from_file(
+            &vk_context.device,
+            &vk_context.instance,
+            vk_context.physical_device,
+            vk_context.command_pool,
+            vk_context.graphics_queue,
+            std::path::Path::new("assets/Environment/Tilesets/Dungeon_Tiles.png"),
+        );
+        //allocate descriptor set for tileset using the SAME pipeline_manager
+        let tileset_descriptor_set = pipeline_manager.create_extra_descriptor_set(&texture_tilset);
 
         Self {
             sdl_context,
             window,
             pipeline_manager,
             vk_context,
+            player_descriptor_set,
+            tileset_descriptor_set,
+            tileset_texture: texture_tilset, // keep alive
         }
     }
     pub fn run(&mut self) {
@@ -107,7 +129,7 @@ impl Engine {
             //handle input
             //1. Read SDL Keyboard State (Supports diagonal movement and hold-to-walk)
             let keyboard_state = event_pump.keyboard_state();
-            // 3. Apply smooth movement otside the event loop
+            // 3. Apply smooth movement outside the event loop
             if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::W) {
                 player_pos[1] -= current_move_step;
                 tile_row = 2; // Face Up row
@@ -150,11 +172,62 @@ impl Engine {
                 //Stand still frame when not pressing keys
                 tile_column = 0;
             }
+            //=======================================
+            // 1. DRAW Tilemap Background
+            // ======================================
+            // Create a vector to collect all draw calls for this frame
+            let mut frame_sprites = Vec::new();
 
-            //Generate the push constant calculations for this frame dynamically!
+            for y in 0..MAP_HEIGHT {
+                for x in 0..MAP_WIDTH {
+                    let tile_type = SAMPLE_MAP[y][x];
+
+                    //Calculate world position for this tile
+                    // Centering the grid around (0,0) so player starts in the middle!
+                    let tile_world_pos = [
+                        (x as f32 * TILE_SIZE) - ((MAP_WIDTH as f32 * TILE_SIZE) / 2.0),
+                        (y as f32 * TILE_SIZE) - ((MAP_HEIGHT as f32 * TILE_SIZE) / 2.0),
+                    ];
+
+                    //Select sprite tile offset from your sheet based on tile_type
+                    //(e.g. tile_type 0 = floor at column 0, tile_type 1 = wall at column 1)
+                    let tile_col = if tile_type == 1 { 1 } else { 0 };
+                    let tile_row = 0;
+
+                    let tile_push = SpritePushConstant::from_grid_world(
+                        tile_world_pos,
+                        [TILE_SIZE, TILE_SIZE],
+                        &camera,
+                        tile_col,
+                        tile_row,
+                        single_tile_size, //tile pixel size in sheet,
+                        single_tile_size,
+                        400, // total sheet width,
+                        400, //totla sheet height
+                    );
+
+                    frame_sprites.push(tile_push);
+                }
+            }
+            //===================================
+
+            //render
+            //Tell Vulkan to kick off the next frame execution
+            //Render player batch with PLAYER Set!
+            // self.vk_context.draw_frame(
+            //     self.pipeline_manager.pipeline,
+            //     self.pipeline_manager.layout,
+            //     self.tileset_descriptor_set,
+            //     &frame_sprites,
+            // );
+
+            //===============================
+            // 2. Draw Player (Character Texture)
+            //===============================
+            let mut player_sprites = Vec::new();
             let current_frame_push = SpritePushConstant::from_grid_world(
                 player_pos,
-                [64.0, 64.0], //Render as 64x64 pixel sprite in the world
+                [64.0, 64.0],
                 &camera,
                 tile_column,
                 tile_row,
@@ -163,14 +236,18 @@ impl Engine {
                 total_sheet_width,
                 total_sheet_height,
             );
+            player_sprites.push(current_frame_push);
 
-            //render
-            //Tell Vulkan to kick off the next frame execution
+            //Combine: tiles first (background), player last (on top)
+            //Render Player Batch with PLAYER Descriptor Set!
             self.vk_context.draw_frame(
                 self.pipeline_manager.pipeline,
                 self.pipeline_manager.layout,
-                self.pipeline_manager.descriptor_set,
-                &current_frame_push,
+                self.player_descriptor_set,
+                &[
+                    (self.tileset_descriptor_set, &frame_sprites),
+                    (self.player_descriptor_set, &player_sprites),
+                ],
             );
 
             //Don't let the engine close while the GPU is working
@@ -179,5 +256,16 @@ impl Engine {
             }
         }
         println!("[SYSTEM]: Simulation Terminated.");
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.vk_context.device.device_wait_idle();
+            //clean up custom loaded textures[cite: 9]
+            self.tileset_texture.destroy(&self.vk_context.device);
+            println!("[SYSTEM]: Vulkan resources cleanly dropped.");
+        }
     }
 }
