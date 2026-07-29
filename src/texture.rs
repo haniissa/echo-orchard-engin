@@ -204,4 +204,11 @@ impl Texture {
             sampler,
         }
     }
+
+    pub unsafe fn destroy(&self, device: &ash::Device){
+        device.destroy_sampler(self.sampler, None);
+        device.destroy_image_view(self.view, None);
+        device.destroy_image(self.image, None);
+        device.free_memory(self.memory, None);
+    }
 }
