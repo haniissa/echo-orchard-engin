@@ -1,6 +1,7 @@
 [package]
 name = "echo-orchard-engine"
 version = "0.1.0"
+build = "build.rs"
 edition = "2024"
 
 [dependencies]

@@ -3,6 +3,7 @@
 mod camera;
 mod commands;
 mod engine;
+mod physics;
 mod pipeline;
 mod render_pass;
 mod texture;

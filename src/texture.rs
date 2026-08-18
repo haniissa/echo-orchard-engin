@@ -8,6 +8,8 @@ pub struct Texture {
     pub memory: vk::DeviceMemory,
     pub view: vk::ImageView,
     pub sampler: vk::Sampler,
+    pub width: u32,  // loaded image width
+    pub height: u32, // loaded image height
 }
 
 impl Texture {
@@ -202,10 +204,12 @@ impl Texture {
             memory,
             view,
             sampler,
+            width,
+            height,
         }
     }
 
-    pub unsafe fn destroy(&self, device: &ash::Device){
+    pub unsafe fn destroy(&self, device: &ash::Device) {
         device.destroy_sampler(self.sampler, None);
         device.destroy_image_view(self.view, None);
         device.destroy_image(self.image, None);

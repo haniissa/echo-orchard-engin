@@ -92,7 +92,7 @@ impl PipelineManager {
         let push_constant_ranges = [vk::PushConstantRange::builder()
             .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
             .offset(0)
-            .size(std::mem::size_of::<crate::pipeline::SpritePushConstant>() as u32)
+            .size(std::mem::size_of::<crate::commands::SpritePushConstant>() as u32)
             .build()];
 
         let pipeline_layout_info = vk::PipelineLayoutCreateInfo::builder()

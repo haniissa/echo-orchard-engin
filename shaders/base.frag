@@ -5,12 +5,16 @@ layout(location = 0) out vec4 outColor;
 
 
 //We will bind our tileset texture here later
-layout(binding = 1) uniform sampler2D texSampler;
+// layout(binding = 1) uniform sampler2D texSampler; 
+layout(binding = 1) uniform sampler2D texSampler; 
 
 void main(){
     //Standard color output
-    outColor = texture(texSampler, fragTexCoord);
+    vec4 color = texture(texSampler, fragTexCoord);
 
-    //NARRATIVE HINT: later, we can add:
-    // outColor.rgb += vec3(sin(gl_FragCoord.y * 0.1) * 0.05); //Suble scanline effect
+   //Discard completely transparent pixedls (e.g character background padding)
+   if(color.a < 0.1){
+        discard;
+   }
+   outColor = color;
 }

@@ -2,6 +2,7 @@ use crate::pipeline::{self, PipelineManager};
 // use crate::render_pass::{self, create_render_pass};
 use crate::camera::Camera2D;
 use crate::commands::SpritePushConstant;
+use crate::physics::{AABB, check_wall_collision};
 use crate::tilemap::{MAP_HEIGHT, MAP_WIDTH, SAMPLE_MAP, TILE_SIZE};
 use crate::vulkan_context::{self, VulkanContext};
 
@@ -80,6 +81,10 @@ impl Engine {
         let mut event_pump = self.sdl_context.event_pump().unwrap();
         let mut running: bool = true;
 
+        //1. Calculate desired movement vectors for this frame
+        let mut move_dx = 0.0_f32;
+        let mut mvoe_dy = 0.0_f32;
+
         println!("[SYSTEM]: Simulation Link Established.");
 
         //Track grid indices dynamically
@@ -88,7 +93,7 @@ impl Engine {
         camera.zoom = 2.0; //Zoom in 2x for a nice pixel art retro feel!
 
         //✨ Player world position in PIXELS (start at X: 0, Y:0)
-        let mut player_pos = [0.0_f32, 0.0f32];
+        let mut player_pos = [-96.0_f32, -96.0f32];
 
         let mut tile_column = 0; // This tracks your frame/ animation
         let mut tile_row = 0;
@@ -106,7 +111,6 @@ impl Engine {
         //✨ animation Timer setup using SDL's' clock ticks
         let mut last_animation_time = std::time::Instant::now();
         let animation_speed_ms = std::time::Duration::from_millis(150); // speed change frame every 150 ms
-
         //✨ Delta Time Tracker Setup
         let mut last_frame_time = std::time::Instant::now();
 
@@ -126,43 +130,77 @@ impl Engine {
             //compute dynamic frame speed
             let current_move_step = move_speed_per_second * delta_time;
 
-            //handle input
-            //1. Read SDL Keyboard State (Supports diagonal movement and hold-to-walk)
-            let keyboard_state = event_pump.keyboard_state();
-            // 3. Apply smooth movement outside the event loop
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::W) {
-                player_pos[1] -= current_move_step;
-                tile_row = 2; // Face Up row
-                is_moving = true;
-            }
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::S) {
-                player_pos[1] += current_move_step; // Move down
-                tile_row = 0; // Face Down row
-                is_moving = true;
-            }
-            //-------there is no left in images------
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::A) {
-                player_pos[0] -= current_move_step; // Move left
-                tile_row = 1; // Face left row
-                is_moving = true;
-            }
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::D) {
-                player_pos[0] += current_move_step; // Move Right
-                tile_row = 1; // Face Right row
-                is_moving = true;
-            }
-
-            //✨ Make camera smoothly track the player position! (0.1 = smooth inertia)
-            camera.follow(player_pos, 0.1);
+            //1.Calculate desired movement vectors for this frame
+            let mut move_dx = 0.0_f32;
+            let mut move_dy = 0.0_f32;
 
             for event in event_pump.poll_iter() {
                 if let sdl3::event::Event::Quit { .. } = event {
                     running = false;
                 }
             }
+            //handle input
+            //1. Read SDL Keyboard State (Supports diagonal movement and hold-to-walk)
+            let keyboard_state = event_pump.keyboard_state();
+            // 3. Apply smooth movement outside the event loop
+            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::W) {
+                move_dy -= current_move_step;
+                tile_row = 2; // Face Up row
+                is_moving = true;
+            }
+            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::S) {
+                move_dy += current_move_step; // Move down
+                tile_row = 0; // Face Down row
+                is_moving = true;            }
+            //-------there is no left in images------
+            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::A) {
+                move_dx -= current_move_step; // Move left
+                tile_row = 1; // Face left row
+                is_moving = true;
+            }
+            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::D) {
+                move_dx += current_move_step; // Move Right
+                tile_row = 1; // Face Right row
+                is_moving = true;
+            }
 
+            //PLayer hitbox dimensions (slightly smaller than 64x64 so movement feels responsive)
+            let player_size = 48.0;
+            // let offset = (64.0 - player_size) / 2.0;
+            //=======================================
+            // 2. Axis-Separated Collision Resolution (Wall Sliding)
+            //=======================================
+            //---------Test X-Axis Movement First----
+            if move_dx != 0.0 {
+                let next_x_box = AABB::new(
+                    (player_pos[0] - player_size / 2.0) + move_dx,
+                    player_pos[1] - player_size / 2.0,
+                    player_size,
+                    player_size,
+                );
+                if !check_wall_collision(next_x_box) {
+                    player_pos[0] += move_dx; // X  path is clear!
+                }
+            }
+
+            //-----Test Y-Axis Movement Second ---------
+            if move_dy != 0.0 {
+                let next_y_box = AABB::new(
+                    player_pos[0] - player_size / 2.0,
+                    (player_pos[1] - player_size / 2.0) + move_dy,
+                    player_size,
+                    player_size,
+                );
+                if !check_wall_collision(next_y_box) {
+                    player_pos[1] += move_dy; // Y path is clear!
+                }
+            }
+
+            //✨ Make camera smoothly track the player position! (0.1 = smooth inertia)
+            camera.follow(player_pos, 0.1);
             //1. handle Automatic Animation Updates
             if is_moving {
+                // println!("[DEBUG] Player moving to pos: {:?}", player_pos);
                 if last_animation_time.elapsed() >= animation_speed_ms {
                     //Step to the next frame column, wrapping around when reaching the edge
                     tile_column = (tile_column + 1) % max_columns;
@@ -191,8 +229,12 @@ impl Engine {
 
                     //Select sprite tile offset from your sheet based on tile_type
                     //(e.g. tile_type 0 = floor at column 0, tile_type 1 = wall at column 1)
-                    let tile_col = if tile_type == 1 { 1 } else { 0 };
-                    let tile_row = 0;
+                    let (tile_col, tile_row) = if tile_type == 1 {
+                        (0, 1) //wall: Stone  tile (x = 0, y = 0)
+                    } else {
+                        (4, 1) // Floor stone Floor tile (x = 4, y = 0)
+                    };
+                    // println!("tile_col {}, tile_row {}", tile_col, tile_row);
 
                     let tile_push = SpritePushConstant::from_grid_world(
                         tile_world_pos,
@@ -200,27 +242,15 @@ impl Engine {
                         &camera,
                         tile_col,
                         tile_row,
-                        single_tile_size, //tile pixel size in sheet,
-                        single_tile_size,
-                        400, // total sheet width,
-                        400, //totla sheet height
+                        16, //tile pixel size in sheet,
+                        16,
+                        self.tileset_texture.width, // total sheet width,
+                        self.tileset_texture.height, //totla sheet height
                     );
 
                     frame_sprites.push(tile_push);
                 }
             }
-            //===================================
-
-            //render
-            //Tell Vulkan to kick off the next frame execution
-            //Render player batch with PLAYER Set!
-            // self.vk_context.draw_frame(
-            //     self.pipeline_manager.pipeline,
-            //     self.pipeline_manager.layout,
-            //     self.tileset_descriptor_set,
-            //     &frame_sprites,
-            // );
-
             //===============================
             // 2. Draw Player (Character Texture)
             //===============================
@@ -239,7 +269,7 @@ impl Engine {
             player_sprites.push(current_frame_push);
 
             //Combine: tiles first (background), player last (on top)
-            //Render Player Batch with PLAYER Descriptor Set!
+        //Render Player Batch with PLAYER Descriptor Set!
             self.vk_context.draw_frame(
                 self.pipeline_manager.pipeline,
                 self.pipeline_manager.layout,

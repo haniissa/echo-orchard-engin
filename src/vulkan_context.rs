@@ -373,7 +373,7 @@ impl VulkanContext {
             //5. Setup Clear Color (Dark Glitch Gray)
             let clear_values = [vk::ClearValue {
                 color: vk::ClearColorValue {
-                    float32: [0.12, 0.12, 0.14, 1.0],
+                    float32: [0.2, 0.2, 0.2, 1.0], // dark gray
                 },
             }];
 
