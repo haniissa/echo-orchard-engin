@@ -177,15 +177,8 @@ impl Texture {
             .image(image)
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(vk::Format::R8G8B8A8_SRGB)
-            .subresource_range(
-                vk::ImageSubresourceRange::builder()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .base_mip_level(0)
-                    .level_count(1)
-                    .base_array_layer(0)
-                    .layer_count(1)
-                    .build(),
-            );
+            .subresource_range(subresource_range);
+
         let view = unsafe { device.create_image_view(&view_info, None).unwrap() };
 
         //8. Create a clean NEARSET for cring 2F sprites

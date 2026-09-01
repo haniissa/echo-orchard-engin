@@ -405,7 +405,7 @@ impl VulkanContext {
             self.device
                 .cmd_bind_vertex_buffers(self.command_buffer, 0, &vertex_buffers, &offsets);
 
-            //Bind our texture descriptor set to Set 0
+            // Draw each sprite batch
             for (descriptor_set, sprites) in batches {
                 self.device.cmd_bind_descriptor_sets(
                     self.command_buffer,

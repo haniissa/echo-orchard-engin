@@ -119,6 +119,7 @@ impl Engine {
 
         //Track movement state so we only animate when moving
         let mut is_moving = false;
+        let mut flip_x:bool = false;
 
         while running {
             //Calculate elapsed time for this frame
@@ -134,6 +135,7 @@ impl Engine {
             let mut move_dx = 0.0_f32;
             let mut move_dy = 0.0_f32;
 
+
             for event in event_pump.poll_iter() {
                 if let sdl3::event::Event::Quit { .. } = event {
                     running = false;
@@ -144,24 +146,37 @@ impl Engine {
             let keyboard_state = event_pump.keyboard_state();
             // 3. Apply smooth movement outside the event loop
             if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::W) {
-                move_dy -= current_move_step;
+                // move_dy -= current_move_step;
+                move_dy -= 1.0;
                 tile_row = 2; // Face Up row
                 is_moving = true;
             }
             if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::S) {
-                move_dy += current_move_step; // Move down
+                // move_dy += current_move_step; // Move down
+                move_dy += 1.0; // Move down
                 tile_row = 0; // Face Down row
-                is_moving = true;            }
-            //-------there is no left in images------
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::A) {
-                move_dx -= current_move_step; // Move left
-                tile_row = 1; // Face left row
                 is_moving = true;
             }
+            //-------there is no left in images------
+            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::A) {
+                // move_dx -= current_move_step; // Move left
+                move_dx -= 1.0; // Move left
+                tile_row = 1; // Face left row
+                is_moving = true;
+                flip_x = true; // Flip UVs horizontally for left
+            }
             if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::D) {
-                move_dx += current_move_step; // Move Right
+                // move_dx += current_move_step; // Move Right
+                move_dx += 1.0; // Move Right
                 tile_row = 1; // Face Right row
                 is_moving = true;
+                flip_x = false;
+            }
+            //✨ Fix 1: Normalize diagonal velociy vector
+            if move_dx != 0.0 || move_dy != 0.0 {
+                let len = (move_dx * move_dx + move_dy * move_dy).sqrt();
+                move_dx = (move_dx / len) * current_move_step;
+                move_dy = (move_dy / len) * current_move_step;
             }
 
             //PLayer hitbox dimensions (slightly smaller than 64x64 so movement feels responsive)
@@ -198,6 +213,7 @@ impl Engine {
 
             //✨ Make camera smoothly track the player position! (0.1 = smooth inertia)
             camera.follow(player_pos, 0.1);
+
             //1. handle Automatic Animation Updates
             if is_moving {
                 // println!("[DEBUG] Player moving to pos: {:?}", player_pos);
@@ -214,7 +230,13 @@ impl Engine {
             // 1. DRAW Tilemap Background
             // ======================================
             // Create a vector to collect all draw calls for this frame
-            let mut frame_sprites = Vec::new();
+            let mut floor_sprites = Vec::new();
+            let mut y_sorted_sprites: Vec<(f32, SpritePushConstant, ash::vk::DescriptorSet)> = Vec::new();
+
+
+
+            //Y-Sorting for proper 2D depth perspective
+            // y_sorted_sprites.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
 
             for y in 0..MAP_HEIGHT {
                 for x in 0..MAP_WIDTH {
@@ -227,35 +249,38 @@ impl Engine {
                         (y as f32 * TILE_SIZE) - ((MAP_HEIGHT as f32 * TILE_SIZE) / 2.0),
                     ];
 
-                    //Select sprite tile offset from your sheet based on tile_type
-                    //(e.g. tile_type 0 = floor at column 0, tile_type 1 = wall at column 1)
-                    let (tile_col, tile_row) = if tile_type == 1 {
-                        (0, 1) //wall: Stone  tile (x = 0, y = 0)
-                    } else {
-                        (4, 1) // Floor stone Floor tile (x = 4, y = 0)
-                    };
-                    // println!("tile_col {}, tile_row {}", tile_col, tile_row);
-
-                    let tile_push = SpritePushConstant::from_grid_world(
-                        tile_world_pos,
-                        [TILE_SIZE, TILE_SIZE],
-                        &camera,
-                        tile_col,
-                        tile_row,
-                        16, //tile pixel size in sheet,
-                        16,
-                        self.tileset_texture.width, // total sheet width,
-                        self.tileset_texture.height, //totla sheet height
-                    );
-
-                    frame_sprites.push(tile_push);
+                    if tile_type == 0 {
+                        //Floor (Always drawn first)
+                        let tile_push = SpritePushConstant::from_grid_world(
+                            tile_world_pos,
+                            [TILE_SIZE, TILE_SIZE],
+                            &camera,
+                            4, 1, 16, 16,
+                            self.tileset_texture.width,
+                            self.tileset_texture.height,
+                        );
+                        floor_sprites.push(tile_push);
+                    }else{
+                        //Wall (Add to Y-sorting list using bottom edge world Y coordinate)
+                        let tile_push = SpritePushConstant::from_grid_world(
+                            tile_world_pos,
+                            [TILE_SIZE, TILE_SIZE],
+                            &camera,
+                            0, 1, 16, 16,
+                            self.tileset_texture.width,
+                            self.tileset_texture.height,
+                        );
+                        let y_depth = tile_world_pos[1] + (TILE_SIZE / 2.0);
+                        y_sorted_sprites.push(
+                            (y_depth, tile_push,self.tileset_descriptor_set)
+                        );
+                    }
                 }
             }
             //===============================
             // 2. Draw Player (Character Texture)
             //===============================
-            let mut player_sprites = Vec::new();
-            let current_frame_push = SpritePushConstant::from_grid_world(
+            let mut player_push = SpritePushConstant::from_grid_world(
                 player_pos,
                 [64.0, 64.0],
                 &camera,
@@ -266,17 +291,32 @@ impl Engine {
                 total_sheet_width,
                 total_sheet_height,
             );
-            player_sprites.push(current_frame_push);
+
+            //Flip UV bounds horizontally if moving left
+            if flip_x {
+                let u_min = player_push.uv_rect[0];
+                let u_max = player_push.uv_rect[2];
+                player_push.uv_rect[0] = u_max;
+                player_push.uv_rect[2] = u_min;
+            }
+            let player_y_depth = player_pos[1] + 24.0; //Fett depth offset
+            y_sorted_sprites.push((player_y_depth, player_push, self.player_descriptor_set));
+
+            //Sort objects by Y position (objects higher up on screen drawn first)
+            y_sorted_sprites.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+
+            //Collect final batches into rendering buffers
+            let sorted_pushed: Vec<SpritePushConstant> = y_sorted_sprites.iter().map(|item| item.1).collect();
 
             //Combine: tiles first (background), player last (on top)
-        //Render Player Batch with PLAYER Descriptor Set!
+            //Render Player Batch with PLAYER Descriptor Set!
             self.vk_context.draw_frame(
                 self.pipeline_manager.pipeline,
                 self.pipeline_manager.layout,
                 self.player_descriptor_set,
                 &[
-                    (self.tileset_descriptor_set, &frame_sprites),
-                    (self.player_descriptor_set, &player_sprites),
+                    (self.tileset_descriptor_set, &floor_sprites),
+                    (self.player_descriptor_set, &sorted_pushed),
                 ],
             );
 
