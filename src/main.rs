@@ -5,6 +5,7 @@ mod commands;
 mod engine;
 mod physics;
 mod pipeline;
+mod player;
 mod render_pass;
 mod texture;
 mod tilemap;

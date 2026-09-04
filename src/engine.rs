@@ -3,6 +3,7 @@ use crate::pipeline::{self, PipelineManager};
 use crate::camera::Camera2D;
 use crate::commands::SpritePushConstant;
 use crate::physics::{AABB, check_wall_collision};
+use crate::player::Player;
 use crate::tilemap::{MAP_HEIGHT, MAP_WIDTH, SAMPLE_MAP, TILE_SIZE};
 use crate::vulkan_context::{self, VulkanContext};
 
@@ -91,13 +92,10 @@ impl Engine {
         //✨ Initialize 2D Camera matching window size (e.g. 1280 x 720)
         let mut camera = Camera2D::new(1280.0, 720.0);
         camera.zoom = 2.0; //Zoom in 2x for a nice pixel art retro feel!
+        camera.position = [-96.0, -96.0]; // start centered on the player
 
         //✨ Player world position in PIXELS (start at X: 0, Y:0)
-        let mut player_pos = [-96.0_f32, -96.0f32];
-
-        let mut tile_column = 0; // This tracks your frame/ animation
-        let mut tile_row = 0;
-
+        let mut player = Player::new(-96.0_f32, -96.0f32);
         //Your active character asset sheet properties:
         // "Idle_Down-Sheet.png" typically has 4 frames, each 16X16 pixels
         //Your image properties (adjust these to match your exact file's pixel dimensions!)
@@ -105,138 +103,75 @@ impl Engine {
         let total_sheet_width = 384; // 4 frames * 64 pixels = 256 width
         let total_sheet_height = 192; // 1 frame height = 64 height
 
-        //Calculate maximum columns available on the sheet (256 / 64 = 64)
-        let max_columns = total_sheet_width / single_tile_size;
-
-        //✨ animation Timer setup using SDL's' clock ticks
-        let mut last_animation_time = std::time::Instant::now();
-        let animation_speed_ms = std::time::Duration::from_millis(150); // speed change frame every 150 ms
-        //✨ Delta Time Tracker Setup
+        //Delta Time Tracker Setup
         let mut last_frame_time = std::time::Instant::now();
-
-        //Fixed configuration speed per frame
-        let move_speed_per_second = 200.0_f32;
-
-        //Track movement state so we only animate when moving
-        let mut is_moving = false;
-        let mut flip_x:bool = false;
 
         while running {
             //Calculate elapsed time for this frame
             let now = std::time::Instant::now();
-            let delta_time = now.duration_since(last_frame_time).as_secs_f32();
+            let mut delta_time = now.duration_since(last_frame_time).as_secs_f32();
             last_frame_time = now;
-            //Reset movement check for this frame
-            is_moving = false;
-            //compute dynamic frame speed
-            let current_move_step = move_speed_per_second * delta_time;
 
-            //1.Calculate desired movement vectors for this frame
-            let mut move_dx = 0.0_f32;
-            let mut move_dy = 0.0_f32;
-
+            //Cap delta_time to max 100ms (10FPS) to prevent physics tunneling or NaN on lag spikes
+            if delta_time > 0.1 {
+                delta_time = 0.1;
+            }
 
             for event in event_pump.poll_iter() {
                 if let sdl3::event::Event::Quit { .. } = event {
                     running = false;
                 }
             }
-            //handle input
-            //1. Read SDL Keyboard State (Supports diagonal movement and hold-to-walk)
-            let keyboard_state = event_pump.keyboard_state();
-            // 3. Apply smooth movement outside the event loop
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::W) {
-                // move_dy -= current_move_step;
-                move_dy -= 1.0;
-                tile_row = 2; // Face Up row
-                is_moving = true;
-            }
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::S) {
-                // move_dy += current_move_step; // Move down
-                move_dy += 1.0; // Move down
-                tile_row = 0; // Face Down row
-                is_moving = true;
-            }
-            //-------there is no left in images------
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::A) {
-                // move_dx -= current_move_step; // Move left
-                move_dx -= 1.0; // Move left
-                tile_row = 1; // Face left row
-                is_moving = true;
-                flip_x = true; // Flip UVs horizontally for left
-            }
-            if keyboard_state.is_scancode_pressed(sdl3::keyboard::Scancode::D) {
-                // move_dx += current_move_step; // Move Right
-                move_dx += 1.0; // Move Right
-                tile_row = 1; // Face Right row
-                is_moving = true;
-                flip_x = false;
-            }
-            //✨ Fix 1: Normalize diagonal velociy vector
-            if move_dx != 0.0 || move_dy != 0.0 {
-                let len = (move_dx * move_dx + move_dy * move_dy).sqrt();
-                move_dx = (move_dx / len) * current_move_step;
-                move_dy = (move_dy / len) * current_move_step;
-            }
 
-            //PLayer hitbox dimensions (slightly smaller than 64x64 so movement feels responsive)
-            let player_size = 48.0;
-            // let offset = (64.0 - player_size) / 2.0;
-            //=======================================
-            // 2. Axis-Separated Collision Resolution (Wall Sliding)
-            //=======================================
+            let keyboard_state = event_pump.keyboard_state();
+
+            //✨ 1. Let the Player handle input and compute movement intent
+            let [move_dx, move_dy] = player.update_intent(delta_time, &keyboard_state);
+
+            //✨ Make camera smoothly track the player position! (0.1 = smooth inertia)
+            camera.follow(player.position, 0.1);
+
+            //====================================
+            // ✨ 2. Axis-Seprated Collision Resolution
+            //====================================
+            let p_size = player.hitbox_size;
+
             //---------Test X-Axis Movement First----
             if move_dx != 0.0 {
                 let next_x_box = AABB::new(
-                    (player_pos[0] - player_size / 2.0) + move_dx,
-                    player_pos[1] - player_size / 2.0,
-                    player_size,
-                    player_size,
+                    (player.position[0] - p_size / 2.0) + move_dx,
+                    player.position[1] - p_size / 2.0,
+                    p_size,
+                    p_size,
                 );
                 if !check_wall_collision(next_x_box) {
-                    player_pos[0] += move_dx; // X  path is clear!
+                    player.position[0] += move_dx; // X  path is clear!
                 }
             }
 
             //-----Test Y-Axis Movement Second ---------
             if move_dy != 0.0 {
                 let next_y_box = AABB::new(
-                    player_pos[0] - player_size / 2.0,
-                    (player_pos[1] - player_size / 2.0) + move_dy,
-                    player_size,
-                    player_size,
+                    player.position[0] - p_size / 2.0,
+                    (player.position[1] - p_size / 2.0) + move_dy,
+                    p_size,
+                    p_size,
                 );
                 if !check_wall_collision(next_y_box) {
-                    player_pos[1] += move_dy; // Y path is clear!
+                    player.position[1] += move_dy; // Y path is clear!
                 }
             }
 
-            //✨ Make camera smoothly track the player position! (0.1 = smooth inertia)
-            camera.follow(player_pos, 0.1);
-
-            //1. handle Automatic Animation Updates
-            if is_moving {
-                // println!("[DEBUG] Player moving to pos: {:?}", player_pos);
-                if last_animation_time.elapsed() >= animation_speed_ms {
-                    //Step to the next frame column, wrapping around when reaching the edge
-                    tile_column = (tile_column + 1) % max_columns;
-                    last_animation_time = std::time::Instant::now();
-                }
-            } else {
-                //Stand still frame when not pressing keys
-                tile_column = 0;
-            }
             //=======================================
             // 1. DRAW Tilemap Background
             // ======================================
             // Create a vector to collect all draw calls for this frame
             let mut floor_sprites = Vec::new();
-            let mut y_sorted_sprites: Vec<(f32, SpritePushConstant, ash::vk::DescriptorSet)> = Vec::new();
-
-
+            let mut y_sorted_sprites: Vec<(f32, SpritePushConstant, ash::vk::DescriptorSet)> =
+                Vec::new();
 
             //Y-Sorting for proper 2D depth perspective
-            // y_sorted_sprites.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            //y_sorted_sprites.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
 
             for y in 0..MAP_HEIGHT {
                 for x in 0..MAP_WIDTH {
@@ -255,37 +190,41 @@ impl Engine {
                             tile_world_pos,
                             [TILE_SIZE, TILE_SIZE],
                             &camera,
-                            4, 1, 16, 16,
+                            4,
+                            1,
+                            16,
+                            16,
                             self.tileset_texture.width,
                             self.tileset_texture.height,
                         );
                         floor_sprites.push(tile_push);
-                    }else{
+                    } else {
                         //Wall (Add to Y-sorting list using bottom edge world Y coordinate)
                         let tile_push = SpritePushConstant::from_grid_world(
                             tile_world_pos,
                             [TILE_SIZE, TILE_SIZE],
                             &camera,
-                            0, 1, 16, 16,
+                            0,
+                            1,
+                            16,
+                            16,
                             self.tileset_texture.width,
                             self.tileset_texture.height,
                         );
                         let y_depth = tile_world_pos[1] + (TILE_SIZE / 2.0);
-                        y_sorted_sprites.push(
-                            (y_depth, tile_push,self.tileset_descriptor_set)
-                        );
+                        y_sorted_sprites.push((y_depth, tile_push, self.tileset_descriptor_set));
                     }
                 }
             }
             //===============================
-            // 2. Draw Player (Character Texture)
+            // 2. Draw Player (Use new Player struct properties)
             //===============================
             let mut player_push = SpritePushConstant::from_grid_world(
-                player_pos,
+                player.position,
                 [64.0, 64.0],
                 &camera,
-                tile_column,
-                tile_row,
+                player.current_frame,    // Update via player struct
+                player.get_sprite_row(), // Update via player struct
                 single_tile_size,
                 single_tile_size,
                 total_sheet_width,
@@ -293,20 +232,21 @@ impl Engine {
             );
 
             //Flip UV bounds horizontally if moving left
-            if flip_x {
+            if player.flip_x {
                 let u_min = player_push.uv_rect[0];
                 let u_max = player_push.uv_rect[2];
                 player_push.uv_rect[0] = u_max;
                 player_push.uv_rect[2] = u_min;
             }
-            let player_y_depth = player_pos[1] + 24.0; //Fett depth offset
+            let player_y_depth = player.position[1] + 24.0; //Fett depth offset
             y_sorted_sprites.push((player_y_depth, player_push, self.player_descriptor_set));
 
             //Sort objects by Y position (objects higher up on screen drawn first)
-            y_sorted_sprites.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            y_sorted_sprites.sort_by(|a, b| a.0.total_cmp(&b.0));
 
             //Collect final batches into rendering buffers
-            let sorted_pushed: Vec<SpritePushConstant> = y_sorted_sprites.iter().map(|item| item.1).collect();
+            let sorted_pushed: Vec<SpritePushConstant> =
+                y_sorted_sprites.iter().map(|item| item.1).collect();
 
             //Combine: tiles first (background), player last (on top)
             //Render Player Batch with PLAYER Descriptor Set!
